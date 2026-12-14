@@ -1,7 +1,7 @@
 /*
  * 倉儲 IT 整合中心｜全部畫面
  * ---------------------------------------------------------------
- * 頁面：入口（首頁）、總覽、行事曆、專案、進度看板、工程師討論（有委外專案才顯示）、操作指南、管理（人員與權限、備份，只有管理員）。
+ * 頁面：入口（首頁）、總覽、行事曆（像 Google 日曆：日／週／月檢視、拖曳改時間）、專案、進度看板、工程師討論（有委外專案才顯示）、操作指南、管理（人員與權限、備份，只有管理員）。
  *       網址 #portal #overview #calendar #projects #board #vendor #guide #users。
  * 資料（WIStore，見 cloud-store.js），每一筆都有 id：
  *   projects  { id, code, name, category: wh|it|gn, status: plan|active|hold|done, priority: high|mid|low,
@@ -84,6 +84,7 @@ const savePref=()=>{try{localStorage.setItem(LS_PREF,JSON.stringify({cat:S.cat})
 const LS_GUIDE='wi_guide_ch';   // 操作指南上次看的章（只記在這台裝置）
 try{S.guideCh=localStorage.getItem(LS_GUIDE)||'';}catch(e){}
 
+let calDrag=null,calClickBlock=0;   // 行事曆拖曳中的行程、拖曳後短暫擋掉點擊
 const P=id=>id?S.projects[id]:null;
 const catP=p=>p&&CAT[p.category]?p.category:'gn';
 const catT=t=>{const p=P(t.projectId);return p?catP(p):'gn';};
@@ -459,49 +460,150 @@ function welcomeHTML(){
   </section>`;
 }
 
-function vCalendar(){
-  const [y,m]=S.calMonth.split('-').map(Number);
-  const first=new Date(y,m-1,1),dim=new Date(y,m,0).getDate();
-  const weeks=Math.ceil((first.getDay()+dim)/7);
-  const start=new Date(y,m-1,1-first.getDay());
-  const idx=dayIndex(),t=TODAY();
-  let cells=WD.map((w,i)=>`<div class="wd${i%6===0?' we':''}">${w}</div>`).join('');
-  for(let i=0;i<weeks*7;i++){
-    const d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i);const k=ds(d);
-    const it=idx[k]||{ev:[],ts:[],ps:[]};
-    const chips=[
-      ...it.ps.map(([id,p])=>({c:'bad',h:`<span class="chip pend" data-act="open-project" data-id="${esc(id)}">▲ ${esc(p.code||'')} 截止</span>`})),
-      ...it.ev.map(([id,e])=>({c:catE(e),h:`<span class="chip c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}">${e.start?`<b>${esc(e.start)}</b> `:''}${esc(e.title)}</span>`})),
-      ...it.ts.map(([id,x])=>({c:catT(x),h:`<span class="chip tk c-${catT(x)}${x.status==='done'?' done':''}" data-act="edit" data-kind="task" data-id="${esc(id)}">${esc(x.title)}</span>`}))
-    ];
-    const cls=['cell'];if(d.getMonth()!==m-1)cls.push('out');if(k===t)cls.push('today');if(k===S.selDay)cls.push('sel');if(d.getDay()%6===0)cls.push('we');
-    cells+=`<div class="${cls.join(' ')}" data-act="sel-day" data-day="${k}" role="button" tabindex="0" aria-pressed="${k===S.selDay}" aria-label="${d.getMonth()+1}月${d.getDate()}日，${chips.length?chips.length+' 個項目':'沒有項目'}">
-      <span class="dn">${d.getDate()}</span>
-      <div class="chips">${chips.slice(0,3).map(c=>c.h).join('')}${chips.length>3?`<span class="more">+${chips.length-3} 更多</span>`:''}</div>
-      <div class="dots" aria-hidden="true">${chips.slice(0,4).map(c=>c.c==='bad'?'<i style="background:var(--bad)"></i>':`<i class="c-${c.c}"></i>`).join('')}</div>
-    </div>`;
+/* ================= 行事曆（像 Google 日曆：日／週／月、左側迷你月曆與「我的日曆」） ================= */
+// 週／日檢視：時間格，點空白處新增（帶入那個時間），拖曳行程改日期或時間、拖下緣改結束時間（滑鼠）。
+// 月檢視：點日期數字看那天，點格子空白處新增。檢視和隱藏的日曆只記在這台裝置（wi_cal）。
+const LS_CAL='wi_cal';
+const CAL_VIEWS=[['day','日'],['week','週'],['month','月']];
+const HOUR_PX=48;
+const CAL_KINDS=[['wh','倉儲'],['it','IT'],['gn','綜合'],['task','任務到期'],['proj','專案截止']];
+(()=>{let o={};try{o=JSON.parse(localStorage.getItem(LS_CAL)||'{}');}catch(e){}
+  S.calView=['day','week','month'].includes(o.view)?o.view:(window.innerWidth<=760?'day':'week');
+  S.calHide=new Set(Array.isArray(o.hide)?o.hide.filter(k=>CAL_KINDS.some(x=>x[0]===k)):[]);
+  S.miniMonth=S.selDay.slice(0,7);})();
+const saveCal=()=>{try{localStorage.setItem(LS_CAL,JSON.stringify({view:S.calView,hide:[...S.calHide]}));}catch(e){}};
+const toMin=s=>{const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?Math.min(1440,(+m[1])*60+(+m[2])):null;};
+const fromMin=n=>pad(Math.floor(n/60))+':'+pad(n%60);
+const hourLabel=h=>h===0?'':h<12?`上午${h}時`:h===12?'下午12時':`下午${h-12}時`;
+function calIdx(){
+  const idx=dayIndex(),H=S.calHide;
+  for(const k in idx){const it=idx[k];
+    it.ev=it.ev.filter(([,e])=>!H.has(catE(e)));
+    it.ts=H.has('task')?[]:it.ts.filter(([,t])=>!H.has(catT(t)));
+    it.ps=H.has('proj')?[]:it.ps.filter(([,p])=>!H.has(catP(p)));
   }
-  const bar=`<div class="calbar">
-    <div class="calnav"><button type="button" class="btn icon" data-act="cal" data-dir="-1" aria-label="上個月">‹</button><h2>${y}年${m}月</h2><button type="button" class="btn icon" data-act="cal" data-dir="1" aria-label="下個月">›</button><button type="button" class="btn" data-act="cal" data-dir="0">今天</button></div>
-    <div class="legend"><span class="c-wh"><i></i>倉儲</span><span class="c-it"><i></i>IT</span><span class="c-gn"><i></i>綜合</span><span><i class="dash"></i>任務截止</span><span style="color:var(--bad)">▲ 專案截止</span></div>
+  return idx;
+}
+function calRange(){
+  const k=S.selDay;
+  if(S.calView==='day')return [k];
+  const s=addDays(k,-pd(k).getDay());return Array.from({length:7},(_,i)=>addDays(s,i));
+}
+function calTitle(){
+  const d=pd(S.selDay),y=d.getFullYear(),m=d.getMonth()+1;
+  if(S.calView==='month')return `${y}年${m}月`;
+  if(S.calView==='day')return `${y}年${m}月${d.getDate()}日（${WD[d.getDay()]}）`;
+  const r=calRange(),a=pd(r[0]),b=pd(r[6]);
+  if(a.getFullYear()!==b.getFullYear())return `${a.getFullYear()}年${a.getMonth()+1}月${a.getDate()}日 – ${b.getFullYear()}年${b.getMonth()+1}月${b.getDate()}日`;
+  return a.getMonth()===b.getMonth()?`${a.getFullYear()}年${a.getMonth()+1}月${a.getDate()} – ${b.getDate()}日`:`${a.getFullYear()}年${a.getMonth()+1}月${a.getDate()}日 – ${b.getMonth()+1}月${b.getDate()}日`;
+}
+const projChip=([id,p])=>`<button type="button" class="gchip pend" data-act="open-project" data-id="${esc(id)}" title="${esc(p.code||'')} ${esc(p.name)} 截止">▲ ${esc(p.code||'')} ${esc(p.name)}</button>`;
+const taskChip=([id,t])=>`<span class="gchip tk c-${catT(t)}${t.status==='done'?' done':''}">${ckBtn(id,t)}<button type="button" data-act="edit" data-kind="task" data-id="${esc(id)}" title="任務到期：${esc(t.title)}">${esc(t.title)}</button></span>`;
+const evChip=([id,e])=>e.start?`<button type="button" class="gchip ev-t c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}" title="${esc(e.start)} ${esc(e.title)}"><i class="gdot"></i><b>${esc(e.start)}</b>${esc(e.title)}</button>`:`<button type="button" class="gchip c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}" title="${esc(e.title)}">${esc(e.title)}</button>`;
+function vMonth(idx){
+  const a=pd(S.selDay),y=a.getFullYear(),m=a.getMonth();
+  const first=new Date(y,m,1),start=new Date(y,m,1-first.getDay());
+  const weeks=Math.ceil((first.getDay()+new Date(y,m+1,0).getDate())/7),t=TODAY();
+  let h=`<div class="gm" style="--rows:${weeks}">`+WD.map((w,i)=>`<div class="gm-wd${i%6===0?' we':''}">${w}</div>`).join('');
+  for(let i=0;i<weeks*7;i++){
+    const d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i),k=ds(d),it=idx[k]||{ev:[],ts:[],ps:[]};
+    const items=[...it.ps.map(projChip),...it.ev.filter(x=>!x[1].start).map(evChip),...it.ts.map(taskChip),...it.ev.filter(x=>x[1].start).map(evChip)];
+    const cls=['gm-cell'];if(d.getMonth()!==m)cls.push('out');if(k===t)cls.push('today');if(d.getDay()%6===0)cls.push('we');
+    h+=`<div class="${cls.join(' ')}" data-act="cal-cell" data-day="${k}"><button type="button" class="gm-dn" data-act="cal-day" data-day="${k}" aria-label="${d.getMonth()+1}月${d.getDate()}日，${items.length} 個項目，看這一天">${d.getDate()===1?`${d.getMonth()+1}月1日`:d.getDate()}</button><div class="gm-items">${items.slice(0,3).join('')}${items.length>3?`<button type="button" class="gm-more" data-act="cal-day" data-day="${k}">還有 ${items.length-3} 項</button>`:''}</div></div>`;
+  }
+  return h+'</div>';
+}
+// 同一天重疊的行程分欄排（像 Google 日曆）
+function layoutDay(evs){
+  const items=evs.map(([id,e])=>{const s=toMin(e.start);let en=toMin(e.end);if(en==null||en<=s)en=Math.min(1440,s+60);return {id,e,s,en};}).sort((a,b)=>a.s-b.s||b.en-a.en);
+  const out=[];let group=[],gEnd=-1;
+  const flush=()=>{const cols=[];for(const it of group){let c=cols.findIndex(end=>end<=it.s);if(c<0){c=cols.length;cols.push(0);}cols[c]=it.en;it.col=c;}for(const it of group)it.ncol=cols.length;out.push(...group);group=[];};
+  for(const it of items){if(group.length&&it.s>=gEnd){flush();gEnd=-1;}group.push(it);gEnd=Math.max(gEnd,it.en);}
+  if(group.length)flush();
+  return out;
+}
+function vTimeGrid(idx,days){
+  const t=TODAY(),now=new Date(),nowMin=now.getHours()*60+now.getMinutes();
+  const head=days.map(k=>{const d=pd(k);return `<button type="button" class="tg-dh${k===t?' today':''}${d.getDay()%6===0?' we':''}" data-act="cal-day" data-day="${k}" aria-label="${d.getMonth()+1}月${d.getDate()}日（${WD[d.getDay()]}），看這一天"><span class="tg-wd">${WD[d.getDay()]}</span><span class="tg-dn">${d.getDate()}</span></button>`;}).join('');
+  const allday=days.map(k=>{const it=idx[k]||{ev:[],ts:[],ps:[]};
+    const items=[...it.ps.map(projChip),...it.ev.filter(x=>toMin(x[1].start)==null).map(evChip),...it.ts.map(taskChip)];
+    return `<div class="tg-ad" data-act="cal-new" data-day="${k}">${items.join('')}</div>`;}).join('');
+  const hours=Array.from({length:24},(_,h)=>`<div class="tg-h"><span>${hourLabel(h)}</span></div>`).join('');
+  const cols=days.map(k=>{const it=idx[k]||{ev:[]};
+    const blocks=layoutDay(it.ev.filter(x=>toMin(x[1].start)!=null)).map(o=>{
+      const top=o.s/60*HOUR_PX,hgt=Math.max(18,(o.en-o.s)/60*HOUR_PX-2);
+      return `<div class="tg-ev c-${catE(o.e)}${hgt<38?' short':''}" data-act="edit" data-kind="event" data-id="${esc(o.id)}" role="button" tabindex="0" style="top:${top}px;height:${hgt}px;left:calc(${o.col} * 100% / ${o.ncol});width:calc(100% / ${o.ncol} - 3px)" title="${esc(o.e.title)}　${esc(o.e.start)}–${fromMin(o.en)}${o.e.location?'　'+esc(o.e.location):''}"><b>${esc(o.e.title)}</b><span class="tg-tm">${esc(o.e.start)}–${fromMin(o.en)}${o.e.location?' · '+esc(o.e.location):''}</span>${S.canWrite?'<i class="tg-rs" aria-hidden="true"></i>':''}</div>`;}).join('');
+    return `<div class="tg-col${k===t?' today':''}" data-act="cal-slot" data-day="${k}">${blocks}${k===t?`<div class="tg-now" style="top:${nowMin/60*HOUR_PX}px"></div>`:''}</div>`;}).join('');
+  return `<div class="tg" style="--cols:${days.length};--hour:${HOUR_PX}px">
+    <div class="tg-head"><div class="tg-gut"></div>${head}</div>
+    <div class="tg-allrow"><div class="tg-gut tg-gut-l">全天</div>${allday}</div>
+    <div class="tg-scroll"><div class="tg-body" style="height:${24*HOUR_PX}px"><div class="tg-hours">${hours}</div>${cols}</div></div>
   </div>`;
-  return `<section class="vhead"><div><p class="eyebrow">行事曆</p><h1>進出貨・盤點・會議・維運</h1></div><div class="vtools w-only"><button type="button" class="btn primary" data-act="new" data-kind="event" data-date="${S.selDay}">＋ 新增行程</button></div></section>
+}
+function miniMonth(idx){
+  const [y,m]=S.miniMonth.split('-').map(Number),first=new Date(y,m-1,1),start=new Date(y,m-1,1-first.getDay()),t=TODAY();
+  const sel=S.calView==='month'?[]:calRange();
+  let h='';
+  for(let i=0;i<42;i++){
+    const d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i),k=ds(d),it=idx[k];
+    const cls=['mm-d'];if(d.getMonth()!==m-1)cls.push('out');if(sel.includes(k))cls.push('sel');if(k===t)cls.push('today');if(it&&(it.ev.length+it.ts.length+it.ps.length))cls.push('has');
+    h+=`<button type="button" class="${cls.join(' ')}" data-act="cal-pick" data-day="${k}" aria-label="${d.getMonth()+1}月${d.getDate()}日">${d.getDate()}</button>`;
+  }
+  return `<div class="mm"><div class="mm-h"><b>${y}年${m}月</b><span><button type="button" class="btn icon sm" data-act="mm-nav" data-dir="-1" aria-label="上個月">‹</button><button type="button" class="btn icon sm" data-act="mm-nav" data-dir="1" aria-label="下個月">›</button></span></div><div class="mm-g">${WD.map(w=>`<span>${w}</span>`).join('')}${h}</div></div>`;
+}
+const calList=()=>`<div class="gcl"><p class="gcl-h">我的日曆</p>${CAL_KINDS.map(([k,l])=>`<label class="gcl-i${k==='task'?' tk':k==='proj'?' pj':' c-'+k}"><input type="checkbox" data-act="cal-hide" data-k="${k}"${S.calHide.has(k)?'':' checked'}>${l}</label>`).join('')}</div>`;
+function vCalendar(){
+  const idx=calIdx();
+  const seg=`<div class="seg" role="group" aria-label="檢視">${CAL_VIEWS.map(([v,l])=>`<button type="button" data-act="cal-view" data-v="${v}" aria-pressed="${S.calView===v}" title="${l}（快速鍵 ${({day:'D',week:'W',month:'M'})[v]}）">${l}</button>`).join('')}</div>`;
+  const bar=`<div class="calbar"><div class="calnav"><button type="button" class="btn" data-act="cal" data-dir="0" title="今天（快速鍵 T）">今天</button><button type="button" class="btn icon" data-act="cal" data-dir="-1" aria-label="往前" title="往前（快速鍵 K）">‹</button><button type="button" class="btn icon" data-act="cal" data-dir="1" aria-label="往後" title="往後（快速鍵 J）">›</button><h2>${calTitle()}</h2></div><div class="calr"><button type="button" class="btn primary gnew-sm w-only" data-act="new" data-kind="event" data-date="${S.selDay}">＋ 建立</button>${seg}</div></div>`;
+  const main=S.calView==='month'?vMonth(idx):vTimeGrid(idx,calRange());
+  return `<section class="vhead"><div><p class="eyebrow">行事曆</p><h1>進出貨・盤點・會議・維運</h1></div></section>
     ${statusBanner()}${bar}
-    <div class="cal-layout"><div class="panel calbox"><div class="cal">${cells}</div></div>${dayPanel(idx)}</div>`;
+    <div class="gcal"><aside class="gside panel" aria-label="日曆">
+      <button type="button" class="btn primary gnew w-only" data-act="new" data-kind="event" data-date="${S.selDay}">＋ 建立行程</button>
+      ${miniMonth(idx)}${calList()}
+      <p class="muted gkeys">快速鍵：D 日、W 週、M 月、T 今天、J／K 往後／往前${S.canWrite?'。週、日檢視可以拖曳行程改時間。':''}</p>
+    </aside><div class="panel gmain gv-${S.calView}">${main}</div></div>`;
 }
-function dayPanel(idx){
-  const k=S.selDay,it=idx[k]||{ev:[],ts:[],ps:[]};
-  const n=it.ev.length+it.ts.length+it.ps.length;
-  let body='';
-  if(it.ps.length)body+=`<p class="dp-sub">專案截止</p>`+it.ps.map(([id,p])=>`<button type="button" class="dpi c-${catP(p)}" data-act="open-project" data-id="${esc(id)}"><span class="dpi-t">${esc(p.code)}</span><span class="dpi-m"><b>${esc(p.name)}</b><small>${prog(id).pct}% 完成</small></span></button>`).join('');
-  if(it.ev.length)body+=`<p class="dp-sub">行程</p>`+it.ev.map(([id,e])=>`<button type="button" class="dpi c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}"><span class="dpi-t">${e.start?esc(e.start)+(e.end?'–'+esc(e.end):''):'全天'}</span><span class="dpi-m"><b>${esc(e.title)} ${smp(e)}</b><small>${evMeta(e)}</small></span></button>`).join('');
-  if(it.ts.length)body+=`<p class="dp-sub">到期任務</p>`+it.ts.map(([id,x])=>`<div class="dpt">${ckBtn(id,x)}<button type="button" class="amain c-${catT(x)}" data-act="edit" data-kind="task" data-id="${esc(id)}"><b class="${x.status==='done'?'done-t':''}">${esc(x.title)} ${smp(x)}</b><small>${taskMeta(x)}</small></button></div>`).join('');
-  return `<aside class="panel daypanel" aria-label="${mdw(k)} 的行程">
-    <div class="ph"><h3>${mdw(k)}</h3><span class="muted">${rel(k)} · ${n} 個項目</span></div>
-    <div class="dp-list">${body||'<p class="empty">這天沒有行程。</p>'}</div>
-    <div class="dp-actions w-only"><button type="button" class="btn primary" data-act="new" data-kind="event" data-date="${k}">＋ 這天的行程</button><button type="button" class="btn" data-act="new" data-kind="task" data-date="${k}">＋ 這天到期的任務</button></div>
-  </aside>`;
+function calNav(dir){
+  if(dir===0)S.selDay=TODAY();
+  else if(S.calView==='day')S.selDay=addDays(S.selDay,dir);
+  else if(S.calView==='week')S.selDay=addDays(S.selDay,7*dir);
+  else{const d=pd(S.selDay);S.selDay=ds(new Date(d.getFullYear(),d.getMonth()+dir,1));}
+  S.miniMonth=S.selDay.slice(0,7);render();
 }
+function calSetView(v){if(!CAL_VIEWS.some(x=>x[0]===v))return;S.calView=v;saveCal();render();}
+// 拖曳：只限滑鼠（手機點一下打開編輯）；放開時才存
+document.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='mouse'||e.button!==0||!S.canWrite||S.view!=='calendar')return;
+  const ev=e.target.closest&&e.target.closest('.tg-ev');if(!ev)return;
+  const rec=S.events[ev.dataset.id];if(!rec)return;
+  const col=ev.closest('.tg-col'),cols=[...ev.closest('.tg-body').querySelectorAll('.tg-col')];
+  const s0=toMin(rec.start);let e0=toMin(rec.end);if(e0==null||e0<=s0)e0=Math.min(1440,s0+60);
+  calDrag={id:ev.dataset.id,rec,ev,col,cols,ci:cols.indexOf(col),mode:e.target.closest('.tg-rs')?'resize':'move',x0:e.clientX,y0:e.clientY,s0,e0,s:s0,en:e0,di:0,moved:false};
+  e.preventDefault();
+});
+document.addEventListener('pointermove',e=>{
+  const g=calDrag;if(!g)return;
+  const dx=e.clientX-g.x0,dy=e.clientY-g.y0;
+  if(!g.moved&&Math.hypot(dx,dy)<5)return;
+  g.moved=true;g.ev.classList.add('dragging');
+  const dm=Math.round(dy/HOUR_PX*4)*15;
+  if(g.mode==='resize'){g.en=Math.max(g.s0+15,Math.min(1440,g.e0+dm));g.ev.style.height=Math.max(18,(g.en-g.s0)/60*HOUR_PX-2)+'px';}
+  else{const dur=g.e0-g.s0,w=g.col.getBoundingClientRect().width;g.di=Math.max(-g.ci,Math.min(g.cols.length-1-g.ci,Math.round(dx/w)));g.s=Math.max(0,Math.min(1440-dur,g.s0+dm));g.en=g.s+dur;g.ev.style.top=(g.s/60*HOUR_PX)+'px';g.ev.style.transform=`translateX(${g.di*w}px)`;}
+  const tm=g.ev.querySelector('.tg-tm');if(tm)tm.textContent=`${fromMin(g.s)}–${fromMin(g.en)}`;
+});
+function calDrop(cancel){
+  const g=calDrag;if(!g)return;calDrag=null;
+  if(!g.moved)return;
+  calClickBlock=Date.now()+400;
+  const date=g.cols[g.ci+g.di].dataset.day,start=fromMin(g.s),end=fromMin(g.en);
+  if(cancel||(date===g.rec.date&&start===g.rec.start&&end===(g.rec.end||''))){render();return;}
+  put('events',g.id,Object.assign({},g.rec,{date,start,end})).then(ok=>{if(ok)toast(`已改到 ${mdw(date)} ${start}–${end}`);});
+  render();
+}
+document.addEventListener('pointerup',()=>calDrop(false));
+document.addEventListener('pointercancel',()=>calDrop(true));
 
 function vProjects(){
   const st=S.projStatus;
@@ -584,14 +686,70 @@ function vUsers(){
         <div class="adm-body"><p>用 Gmail 加入同事。名單內的人都能查看全部資料；勾「新增與修改」的人才能新增、修改、刪除。</p></div>
         ${people}
       </section>
-      <section class="panel"><div class="ph"><h3>備份與還原</h3></div>
+      <div class="adm-side"><section class="panel"><div class="ph"><h3>備份與還原</h3></div>
         <div class="adm-body">
           <p>目前有 ${n('projects')} 個專案、${n('tasks')} 筆任務、${n('events')} 個行程。雲端每天凌晨 3～4 點會自動備份；需要時也可以自己下載一份。</p>
           <div class="actions"><button type="button" class="btn" data-act="backup">下載 JSON 備份</button><button type="button" class="btn danger" data-act="import">匯入 JSON 備份</button></div>
           <p>匯入會取代雲端上所有人共用的專案、任務與行程，建議先下載目前的備份。</p>
         </div>
       </section>
+      ${linePanel()}</div>
     </div>`;
+}
+/* ---------- LINE 到期提醒（管理員）：每天把 3 天內到期的任務、專案截止傳到綁定的人的 LINE ---------- */
+const LN={info:null,loading:false,error:'',code:null};
+async function loadLine(){
+  if(!isAdmin()||LN.loading)return;
+  LN.loading=true;
+  try{const j=await AU.api('lineStatus');LN.info=j.line;LN.error='';
+    if(LN.code&&j.line.users.some(u=>u.email===LN.code.email&&Date.parse(u.at)>=LN.code.at)){toast(`${LN.code.label} 已綁定 LINE`);LN.code=null;}}
+  catch(e){LN.error=e.message;}
+  LN.loading=false;render();
+}
+async function lineCall(action,payload,okMsg){
+  try{const j=await AU.api(action,payload);if(j.line)LN.info=j.line;render();if(okMsg)toast(typeof okMsg==='function'?okMsg(j):okMsg);return j;}
+  catch(e){toast(e.message);return null;}
+}
+function linePanel(){
+  if(!LN.info&&!LN.loading&&!LN.error)setTimeout(loadLine,0);
+  const L=LN.info,head='<div class="ph"><h3>LINE 到期提醒</h3></div>';
+  if(!L)return `<section class="panel ln">${head}<div class="adm-body">${LN.error?`<div class="banner bad"><p>讀不到 LINE 設定：${esc(LN.error)}</p><button class="btn" type="button" data-act="line-reload">重試</button></div>`:'<p class="empty">正在讀取…</p>'}</div></section>`;
+  const url=((window.WI_CLOUD||{}).url||'').trim();
+  const when=iso=>iso?new Date(iso).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+  const me=AU.email();
+  const who=[...U.admins.map(e=>({email:e,name:e===me?AU.name():''})),...(U.list||[]).filter(u=>u.enabled).map(u=>({email:u.email,name:u.name}))];
+  const opts=who.map(w=>`<option value="${esc(w.email)}" data-name="${esc(w.name||'')}"${w.email===me?' selected':''}>${esc(w.name?w.name+'（'+w.email+'）':w.email)}</option>`).join('');
+  const hours=Array.from({length:17},(_,i)=>i+6).map(h=>`<option value="${h}"${h===L.hour?' selected':''}>${h} 點</option>`).join('');
+  const bot=L.bot?`「${esc(L.bot)}」${L.basic?`（${esc(L.basic)}）`:''}`:'';
+  const add=L.basic?`<a class="btn" href="https://line.me/R/ti/p/${encodeURIComponent(L.basic)}" target="_blank" rel="noopener">加官方帳號好友</a>`:'';
+  const code=LN.code&&LN.code.exp>Date.now()?`<div class="ln-code"><b>${esc(LN.code.code)}</b><span>請 ${esc(LN.code.label)} 用 LINE 把這 6 位數字傳給官方帳號${bot}，30 分鐘內有效。傳完按「重新整理」就會出現在上面的名單。</span>${add}</div>`:'';
+  const users=L.users.length?L.users.map(u=>`<div class="urow"><div class="urow-main"><b>${esc(u.name||u.email)}</b><span class="hint">${esc(u.email)} · ${esc(when(u.at))} 綁定</span></div><div class="urow-act"><button class="btn" type="button" data-act="line-unbind" data-id="${esc(u.email)}">解除</button></div></div>`).join(''):'<div class="adm-body"><p>還沒有人綁定。用下面的「產生綁定碼」綁定自己的 LINE。</p></div>';
+  const steps=`<details class="ln-setup"${L.hasToken?'':' open'}><summary>第一次設定步驟（約 10 分鐘）</summary><ol>
+    <li>到 LINE Developers（developers.line.biz）用公司的 LINE 帳號登入，建立 Provider，再建立一個「Messaging API」channel（會同時建立一個 LINE 官方帳號，免費方案每月可以傳 200 則）。</li>
+    <li>在 channel 的「Messaging API」分頁最下面，找到 Channel access token（long-lived），按「Issue」，複製後貼到下面的欄位，按「連接」。</li>
+    <li>同一頁的 Webhook URL 貼上這個網址，按「Update」，再打開「Use webhook」：${url?`<code class="ln-url">${esc(url)}</code>`:'<b>（雲端網址還沒設定）</b>'}按「Verify」如果顯示 302 錯誤可以不用管（Google 的網址會先轉址，實際收得到訊息）。</li>
+    <li>同一頁的「Auto-reply messages」按「Edit」，把「自動回應訊息」關掉，不然每傳一次都會收到官方帳號的預設回覆。</li>
+    <li>用手機 LINE 加官方帳號好友（同一頁有 QR code），再用下面的「產生綁定碼」把 6 位數字傳給官方帳號。</li>
+  </ol></details>`;
+  const last=L.lastAt?`上次自動傳送：${esc(when(L.lastAt))}，傳給 ${L.lastSent} 人。`:'還沒有自動傳送過。';
+  return `<section class="panel ln">${head}
+    <div class="adm-body">
+      <p>每天定時把 <b>${L.days} 天內到期</b>的任務和專案截止、還有已逾期的任務，傳到綁定的人的 LINE。沒有到期也沒有逾期的那天不傳。綁定的人隨時在 LINE 傳「到期」也會回覆目前的清單。</p>
+      ${L.hasToken?`<p class="ln-ok">已連接官方帳號${bot}，token 末四碼 ${esc(L.tokenTail)}。</p>`:'<div class="banner warn"><p>還沒連接 LINE 官方帳號，請照下面的步驟設定。</p></div>'}
+      ${L.hasToken&&(L.trigErr||L.hasTrigger===false)?`<div class="banner warn"><p>每天定時傳送的排程還沒建立${L.trigErr?`（${esc(L.trigErr)}）`:''}。請管理員在 Apps Script 編輯器選「setupLine」按「執行」一次。</p></div>`:''}
+      ${steps}
+      <div class="ln-row"><label class="sr-only" for="ln-token">Channel access token</label><input type="password" id="ln-token" autocomplete="off" spellcheck="false" placeholder="${L.hasToken?'要更換時才貼新的 token':'貼上 Channel access token（長期）'}"><button class="btn${L.hasToken?'':' primary'}" type="button" data-act="line-token">${L.hasToken?'更換':'連接'}</button></div>
+      <div class="ln-row"><label class="ln-on" for="ln-on"><input type="checkbox" id="ln-on"${L.on?' checked':''}>每天</label><label class="sr-only" for="ln-hour">提醒時間</label><select id="ln-hour">${hours}</select><span>傳到期提醒</span><button class="btn" type="button" data-act="line-save">儲存</button></div>
+    </div>
+    <div class="ln-sub">已綁定的人</div>
+    ${users}
+    <div class="adm-body">
+      ${L.hasToken?`<div class="ln-row"><label class="sr-only" for="ln-who">要綁定的人</label><select id="ln-who">${opts}</select><button class="btn primary" type="button" data-act="line-bind">產生綁定碼</button></div>${code}`:''}
+      <div class="actions"><button class="btn" type="button" data-act="line-test"${L.users.length?'':' disabled'}>傳測試訊息</button><button class="btn" type="button" data-act="line-due"${L.users.length?'':' disabled'}>現在傳一次到期提醒</button><button class="btn" type="button" data-act="line-refresh">重新整理</button></div>
+      <p>${last}</p>
+      <details class="ln-prev"><summary>今天的提醒內容預覽</summary><pre>${esc(L.preview||`今天 ${L.days} 天內沒有到期的事項，也沒有逾期的任務，所以不會傳。`)}</pre></details>
+    </div>
+  </section>`;
 }
 function permChecks(sel){
   return `<div class="perm-list">${PERMS.map(p=>`<label class="permopt" for="u-p-${p.id}"><input type="checkbox" id="u-p-${p.id}" value="${p.id}"${(sel||[]).includes(p.id)?' checked':''}><span><b>${p.label}</b><small>${p.desc}</small></span></label>`).join('')}</div>`;
@@ -723,7 +881,7 @@ function projOptions(sel){
 }
 const optList=(pairs,sel)=>pairs.map(([v,l])=>`<option value="${v}"${v===sel?' selected':''}>${l}</option>`).join('');
 function defaults(kind,o){
-  if(kind==='event')return {title:'',type:S.cat==='wh'?'inbound':S.cat==='it'?'it':'meeting',date:o.date||(S.view==='calendar'?S.selDay:TODAY()),start:'09:00',end:'10:00',projectId:o.project||'',location:'',note:''};
+  if(kind==='event')return {title:'',type:S.cat==='wh'?'inbound':S.cat==='it'?'it':'meeting',date:o.date||(S.view==='calendar'?S.selDay:TODAY()),start:o.allDay?'':(o.start||'09:00'),end:o.allDay?'':(o.end||'10:00'),projectId:o.project||'',location:'',note:''};
   if(kind==='task')return {title:'',projectId:o.project||(S.view==='board'&&P(S.boardProject)?S.boardProject:''),status:'todo',priority:'mid',due:o.date||'',assignee:'',note:'',progress:0};
   if(kind==='link')return {title:'',url:'',category:S.cat==='all'?'gn':S.cat,note:''};
   const cat=S.cat==='all'?'wh':S.cat;
@@ -1342,15 +1500,6 @@ function go(view){
   try{if(location.hash!=='#'+view)history.replaceState(null,'','#'+view);}catch(e){}
 }
 function readHash(){const h=(location.hash||'').slice(1);S.view=VIEWS.includes(h)?h:'portal';if(S.view==='users'&&AU&&AU.user()&&!isAdmin())S.view='portal';}
-function calNav(dir){
-  if(dir===0){S.calMonth=TODAY().slice(0,7);S.selDay=TODAY();}
-  else{
-    const [y,m]=S.calMonth.split('-').map(Number);const d=new Date(y,m-1+dir,1);
-    S.calMonth=ds(d).slice(0,7);
-    S.selDay=S.calMonth===TODAY().slice(0,7)?TODAY():ds(d);
-  }
-  render();
-}
 function toggleMenu(force){
   const m=$('#add-menu'),b=$('#add-btn');const open=force!==undefined?force:m.hidden;
   m.hidden=!open;b.setAttribute('aria-expanded',String(open));
@@ -1362,6 +1511,7 @@ let raf=0;
 function schedule(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;render();});setTimeout(()=>{if(raf){cancelAnimationFrame(raf);raf=0;render();}},250);}
 function focusKey(el){if(!el||!el.dataset||!el.dataset.act)return null;const d=el.dataset;return [d.act,d.id||'',d.to||'',d.day||'',d.dir||'',d.view||'',d.status||''].join('|');}
 function render(){
+  if(calDrag&&calDrag.moved)return;   // 拖曳行程中先不重畫，放開後會重畫
   document.body.classList.toggle('readonly',!S.canWrite);
   document.body.classList.toggle('is-admin',isAdmin());
   if(S.view==='users'&&AU&&AU.user()&&!isAdmin())S.view='portal';
@@ -1370,10 +1520,12 @@ function render(){
   const main=$('#main');
   const fk=main.contains(document.activeElement)?focusKey(document.activeElement):null;
   const lw=main.querySelector('.lanes-wrap');const sl=lw?lw.scrollLeft:0;
+  const tgs=main.querySelector('.tg-scroll');const tgTop=tgs?tgs.scrollTop:null;
   S.loaded=!!ST.status().loaded;
   main.innerHTML=S.view==='users'?vUsers():!S.loaded?loadingHTML():({portal:vPortal,overview:vOverview,calendar:vCalendar,projects:vProjects,board:vBoard,vendor:vVendor,guide:vGuide}[S.view]||vPortal)();
   document.body.classList.toggle('print-view',S.view==='vendor');
   const lw2=main.querySelector('.lanes-wrap');if(lw2)lw2.scrollLeft=sl;
+  const tg2=main.querySelector('.tg-scroll');if(tg2){if(tgTop!=null)tg2.scrollTop=tgTop;else{const h=new Date().getHours();tg2.scrollTop=(calRange().includes(TODAY())?Math.max(7,Math.min(16,h-4)):7)*HOUR_PX;}}
   if(fk){for(const el of main.querySelectorAll('[data-act]'))if(focusKey(el)===fk){el.focus({preventScroll:true});if(el.id==='g-q'){const n=el.value.length;try{el.setSelectionRange(n,n);}catch(e){}}break;}}
   const top=$('.top');if(top)document.documentElement.style.setProperty('--top-h',top.offsetHeight+'px');
   if(S.view==='guide')loadGuideImgs();
@@ -1415,6 +1567,7 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTi
 
 /* ================= events ================= */
 document.addEventListener('click',e=>{
+  if(Date.now()<calClickBlock)return;   // 剛拖曳完行程，不要當成點擊
   const menu=$('#add-menu');
   if(!menu.hidden&&!e.target.closest('.add'))toggleMenu(false);
   if(e.target.id==='drawer'){S.openProject=null;renderDrawer();return;}
@@ -1433,7 +1586,14 @@ document.addEventListener('click',e=>{
     case 'toggle':toggleTask(d.id);break;
     case 'move':setStatus(d.id,d.to);break;
     case 'cal':calNav(+d.dir);break;
-    case 'sel-day':S.selDay=d.day;if(d.day.slice(0,7)!==S.calMonth)S.calMonth=d.day.slice(0,7);render();break;
+    case 'cal-view':calSetView(d.v);break;
+    case 'cal-day':S.selDay=d.day;S.miniMonth=d.day.slice(0,7);S.calView='day';saveCal();render();break;
+    case 'cal-pick':S.selDay=d.day;S.miniMonth=d.day.slice(0,7);render();break;
+    case 'mm-nav':{const [y,m]=S.miniMonth.split('-').map(Number);S.miniMonth=ds(new Date(y,m-1+(+d.dir),1)).slice(0,7);render();break;}
+    case 'cal-hide':if(a.checked)S.calHide.delete(d.k);else S.calHide.add(d.k);saveCal();render();break;
+    case 'cal-cell':if(S.canWrite)openForm('event',null,{date:d.day});else{S.selDay=d.day;S.calView='day';saveCal();render();}break;
+    case 'cal-new':if(S.canWrite)openForm('event',null,{date:d.day,allDay:true});break;
+    case 'cal-slot':{if(!S.canWrite)break;const r=a.getBoundingClientRect(),m=Math.max(0,Math.min(1410,Math.floor((e.clientY-r.top)/HOUR_PX*2)*30));openForm('event',null,{date:d.day,start:fromMin(m),end:fromMin(Math.min(1440,m+60))});break;}
     case 'proj-status':S.projStatus=d.status;render();break;
     case 'show-done':S.showAllDone=!S.showAllDone;render();break;
     case 'del':{
@@ -1448,6 +1608,13 @@ document.addEventListener('click',e=>{
     case 'toggle-user':{const u=(U.list||[]).find(x=>x.email===d.id);if(u)userCall('userSave',{email:u.email,name:u.name,pages:u.pages,enabled:!u.enabled},u.enabled?`已停用 ${u.email}`:`已啟用 ${u.email}`);break;}
     case 'delete-user':arm(a,'再按一次確認刪除',()=>userCall('userDelete',{email:d.id},`已刪除 ${d.id}`));break;
     case 'backup':exportBackup();break;
+    case 'line-reload':case 'line-refresh':LN.error='';loadLine();break;
+    case 'line-token':{const i=document.getElementById('ln-token'),v=i?i.value.trim():'';if(!v){toast('請先貼上 Channel access token');break;}a.disabled=true;lineCall('lineSave',{lineToken:v},j=>`已連接 LINE 官方帳號「${j.line.bot||'LINE'}」`).then(()=>{a.disabled=false;});break;}
+    case 'line-save':lineCall('lineSave',{on:document.getElementById('ln-on').checked,hour:Number(document.getElementById('ln-hour').value)},j=>j.line.on?`已儲存：每天 ${j.line.hour} 點傳到期提醒`:'已儲存：暫停每天的到期提醒');break;
+    case 'line-bind':{const sel=document.getElementById('ln-who'),o=sel&&sel.selectedOptions[0];if(!o)break;lineCall('lineBind',{email:sel.value,name:o.dataset.name||''}).then(j=>{if(j){LN.code={code:j.code,exp:j.exp,at:Date.now()-60000,email:sel.value,label:o.dataset.name||sel.value};render();}});break;}
+    case 'line-unbind':arm(a,'再按一次解除綁定',()=>lineCall('lineUnbind',{email:d.id},`已解除 ${d.id} 的 LINE 綁定`));break;
+    case 'line-test':lineCall('lineTest',{},j=>`已傳測試訊息給 ${j.sent} 人`+(j.fail.length?`；傳送失敗：${j.fail.join('、')}`:''));break;
+    case 'line-due':lineCall('lineTest',{kind:'due'},j=>`已傳到期提醒給 ${j.sent} 人`+(j.fail.length?`；傳送失敗：${j.fail.join('、')}`:''));break;
     case 'req-send':sendReq(d.id);break;
     case 'req-send-task':{const t=S.tasks[d.id];if(t)sendReq(t.projectId,d.id);else toast('這個任務已被刪除');break;}
     case 'req-approve':{const r=S.requests[d.id];setReq(d.id,{status:'approved'},r&&isVendorReq(r)?'已列入「工程師討論清單」':'已核准，Claude 會直接收到並上線');break;}
@@ -1511,6 +1678,13 @@ document.addEventListener('keydown',e=>{
     if(S.openProject){S.openProject=null;renderDrawer();return;}
     return;
   }
+  if(S.view==='calendar'&&$('#modal').hidden&&!S.openProject&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName||'')){
+    const k=(e.key||'').toLowerCase(),v={d:'day',w:'week',m:'month'}[k];
+    if(v){e.preventDefault();calSetView(v);return;}
+    if(k==='t'){e.preventDefault();calNav(0);return;}
+    if(k==='j'||k==='n'){e.preventDefault();calNav(1);return;}
+    if(k==='k'||k==='p'){e.preventDefault();calNav(-1);return;}
+  }
   if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('[role=button][data-act]')){e.preventDefault();e.target.click();}
 });
 window.addEventListener('hashchange',()=>{readHash();render();});
@@ -1547,5 +1721,6 @@ if('serviceWorker' in navigator&&location.protocol==='https:'){
 }
 // 跨日（App 開著過午夜）時，「今天」跟著更新
 let lastDay=TODAY();
-setInterval(()=>{const d=TODAY();if(d!==lastDay){lastDay=d;schedule();}},60000);
+setInterval(()=>{const d=TODAY();if(d!==lastDay){lastDay=d;schedule();}
+  const n=new Date();document.querySelectorAll('.tg-now').forEach(x=>{x.style.top=((n.getHours()*60+n.getMinutes())/60*HOUR_PX)+'px';});},60000);
 })();
