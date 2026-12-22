@@ -762,6 +762,51 @@ function hbSide(){
   const st=h.st||{};
   return `<p class="gcl-hb"><span>${HB.busy==='sync'?'正在更新…':st.okAt?`交接看板 ${esc(hbWhen(st.okAt))} 更新`:'交接看板還沒更新'}</span><button type="button" class="btn ghost sm" data-act="hb-sync"${HB.busy?' disabled':''}>立即更新</button></p>`;
 }
+// 行程視窗上半部：看板的內容，加上「標記完成／延後」（只有管理員，按了直接寫回交接看板）
+function hbBox(d){
+  const h=hbState(d),i=isAdmin()&&HB.info,can=!!(i&&i.hasKey&&i.partner&&i.write!==false),busy=HB.busy==='task',dis=HB.busy?' disabled':'';
+  const open=okUrl(d.hbUrl)?`<a class="btn" href="${esc(d.hbUrl)}" target="_blank" rel="noopener">到交接看板開啟 ↗</a>`:'';
+  let act='',tip='標題、內容、預交日和完成狀態以交接看板為準。要改請到看板改，這裡約 15 分鐘內自動更新。';
+  if(can){
+    act=d.hbDone?`<button type="button" class="btn" data-act="hb-done" data-to="0"${dis}>改回未完成</button>`
+      :`<button type="button" class="btn primary" data-act="hb-done" data-to="1"${dis}>✓ 標記完成</button><button type="button" class="btn" data-act="hb-later" aria-expanded="${!!HB.later}" aria-controls="hb-lat"${dis}>延後…</button>`;
+    tip=(d.hbDone?'':'按「標記完成」後，看板會通知交辦人。')+'標題和內容要到看板改，這裡約 15 分鐘內自動更新。';
+  }else if(i&&i.hasKey&&i.write===false)tip='目前的金鑰只能讀，所以不能在這裡按完成或延後。請到「管理 → 交接看板連動」換成可寫入（write）的金鑰。';
+  let later='';
+  if(can&&!d.hbDone&&HB.later){
+    const t=TODAY(),b=d.date>t?d.date:t,m=pd(b),mon=ds(new Date(m.getFullYear(),m.getMonth()+1,Math.min(m.getDate(),new Date(m.getFullYear(),m.getMonth()+2,0).getDate())));
+    later=`<div class="hb-lat" id="hb-lat"><p>${d.date>t?'從原本的預交日往後延':'已經到期，從今天往後延'}：</p>
+      <div class="hbx-act">${[['1 天',addDays(b,1)],['3 天',addDays(b,3)],['1 週',addDays(b,7)],['1 個月',mon]].map(([l,k])=>`<button type="button" class="btn hb-d" data-act="hb-due" data-day="${k}"${dis}><b>${l}</b><span>${mdw(k)}</span></button>`).join('')}</div>
+      <div class="hbx-act"><label for="hb-day">自己選日期</label><input type="date" id="hb-day" min="${t}" value="${esc(d.date>t?d.date:'')}"><button type="button" class="btn" data-act="hb-due"${dis}>改到這天</button></div></div>`;
+  }
+  return `<h3 id="f-title" tabindex="-1" class="${d.hbDone?'done-t':''}">${esc(d.title)}</h3>
+    <p class="hbx-m"><span class="pill ${h[0]}">${h[1]}</span><span>預交日 ${mdw(d.date)}</span>${d.hbFrom?`<span>交辦：${esc(d.hbFrom)}</span>`:''}</p>
+    ${d.note?`<div class="hbx-n">${esc(d.note)}</div>`:''}
+    <div class="hbx-act">${act}${open}</div>${later}
+    <p class="hint" role="status">${busy?'正在寫回交接看板…':tip}</p>`;
+}
+// 只重畫視窗上半部，下面「我的安排」正在填的內容不動
+function hbBoxDraw(){
+  const x=document.getElementById('hbx'),e=M&&M.kind==='event'&&S.events[M.id];
+  if(!x)return;
+  if(!isLinked(e)){closeModal();return;}
+  const day=document.getElementById('hb-day'),v=day&&day.value;x.innerHTML=hbBox(e);
+  const d2=document.getElementById('hb-day');if(d2&&v&&v>=d2.min)d2.value=v;
+  const s=document.getElementById('f-save');if(s)s.disabled=HB.busy==='task';
+}
+async function hbTask(change,done){
+  if(HB.busy||!M||M.kind!=='event')return;
+  const id=M.id,ev=S.events[id];if(!isLinked(ev))return;
+  HB.busy='task';hbBoxDraw();
+  try{
+    const j=await AU.api('hbTask',Object.assign({taskId:ev.srcId},change));
+    HB.info=j.hb;HB.later=false;
+    await ST.syncNow();
+    toast(j.late?'看板已改好，行事曆會在 15 分鐘內更新':done);
+  }catch(e){toast(e.message);if(e.code==='read_only')loadHb().then(hbBoxDraw);}
+  HB.busy='';render();
+  if(M&&M.id===id){hbBoxDraw();const f=document.querySelector('#hbx [data-act]');if(f)f.focus();}
+}
 // 個人頁網址不寫在公開的程式裡：從之前匯入的行程備註帶出來當預設值
 function hbGuessUrl(){
   for(const [,e] of E(S.events)){const m=isHb(e)&&/看板：(https:\/\/script\.google\.com\/\S+)/.exec(e.note||'');if(m)return m[1];}
@@ -773,11 +818,11 @@ function hbPanel(){
   if(!h)return `<section class="panel ln">${head}<div class="adm-body">${HB.error?`<div class="banner bad"><p>讀不到連動設定：${esc(HB.error)}</p><button class="btn" type="button" data-act="hb-reload">重試</button></div>`:'<p class="empty">正在讀取…</p>'}</div></section>`;
   const st=h.st||{},tr=hbTrouble(h);
   const form=`<div class="ln-row"><label class="sr-only" for="hb-url">交接看板網址</label><input type="url" id="hb-url" class="grow" autocomplete="off" spellcheck="false" value="${esc(h.url||hbGuessUrl())}" placeholder="你的個人頁網址（https://script.google.com/…/exec?page=personal&p=…）"></div>
-      <div class="ln-row"><label class="sr-only" for="hb-key">交接看板金鑰</label><input type="password" id="hb-key" autocomplete="off" spellcheck="false" placeholder="${h.hasKey?'要更換時才貼新的金鑰':'貼上交接看板的唯讀金鑰'}"><button class="btn${h.hasKey?'':' primary'}" type="button" data-act="hb-save"${busy?' disabled':''}>${busy==='save'?'連接中…':h.hasKey?'更換':'連接並更新'}</button></div>`;
+      <div class="ln-row"><label class="sr-only" for="hb-key">交接看板金鑰</label><input type="password" id="hb-key" autocomplete="off" spellcheck="false" placeholder="${h.hasKey?'要更換時才貼新的金鑰':'貼上交接看板的金鑰'}"><button class="btn${h.hasKey?'':' primary'}" type="button" data-act="hb-save"${busy?' disabled':''}>${busy==='save'?'連接中…':h.hasKey?'更換':'連接並更新'}</button></div>`;
   if(!h.hasKey)return `<section class="panel ln">${head}
     <div class="adm-body">
-      <p>連接後，交接看板上交辦給你的任務會自動出現在行事曆。看板改預交日、改內容、標完成、刪除或改派，行事曆每 ${h.every} 分鐘跟著更新。只讀取，不會改到看板的資料。</p>
-      <ol class="hb-steps"><li>跟交接看板的管理人要一組<b>唯讀（read）金鑰</b>。</li><li>確認下面的網址是你自己的個人頁，再貼上金鑰，按「連接並更新」。</li></ol>
+      <p>連接後，交接看板上交辦給你的任務會自動出現在行事曆。看板改預交日、改內容、標完成、刪除或改派，行事曆每 ${h.every} 分鐘跟著更新。你在行程裡按「標記完成」或「延後」，也會寫回看板。</p>
+      <ol class="hb-steps"><li>跟交接看板的管理人要一組<b>可寫入（write）金鑰</b>。唯讀（read）金鑰也能連，但不能按完成和延後。</li><li>確認下面的網址是你自己的個人頁，再貼上金鑰，按「連接並更新」。</li></ol>
       ${form}
     </div></section>`;
   const opts=(h.partner?'':'<option value="">請選擇你是哪一位</option>')+h.partners.map(x=>`<option value="${esc(x.slug)}"${x.slug===h.partner?' selected':''}>${esc(x.name)}${x.role&&x.name.indexOf(x.role)<0?'（'+esc(x.role)+'）':''}</option>`).join('');
@@ -787,6 +832,7 @@ function hbPanel(){
       ${tr?`<div class="banner warn"><p>${esc(tr)}${h.trigErr||h.hasTrigger===false?' 請在 Apps Script 編輯器選「setupHandover」按「執行」一次。':''}</p></div>`:`<p class="ln-ok">已連動「${esc(h.name||h.partner)}」的任務，每 ${h.every} 分鐘自動更新。</p>`}
       ${h.partner&&st.okAt?`<p>上次更新：${esc(hbWhen(st.okAt))}，未完成 ${st.open} 件${st.noDate?`，其中 ${st.noDate} 件在看板上沒填預交日，不會出現在行事曆`:''}。${last}</p>`:''}
       ${st.warn?`<div class="banner warn"><p>${esc(st.warn)}</p></div>`:''}
+      ${h.write===false?'<div class="banner warn"><p>目前的金鑰只能讀，行程裡不能按「標記完成」和「延後」。請跟看板管理人要可寫入（write）的金鑰，在下面「更換金鑰」貼上。</p></div>':''}
       <div class="ln-row"><label class="sr-only" for="hb-who">我是哪一位夥伴</label><select id="hb-who" class="grow" data-change="hb-who"${busy?' disabled':''}>${opts}</select><button class="btn${h.partner?' primary':''}" type="button" data-act="hb-sync"${busy||!h.partner?' disabled':''}>${busy==='sync'||busy==='who'?'更新中…':'立即更新'}</button></div>
       <details class="ln-setup"><summary>更換金鑰或停止連動</summary><div class="hb-more">${form}<p>停止後，已經在行事曆上的行程會留著，變回可以自己修改的一般行程。</p><button class="btn danger" type="button" data-act="hb-stop"${busy?' disabled':''}>停止連動</button></div></details>
     </div></section>`;
@@ -986,13 +1032,8 @@ function formHTML(kind,d,isEdit){
   const ro=!S.canWrite;
   let title,body;
   if(kind==='event'&&isLinked(d)){
-    const h=hbState(d);
     title='交接看板的任務';
-    body=`<div class="full hbx"><h3 id="f-title" tabindex="-1" class="${d.hbDone?'done-t':''}">${esc(d.title)}</h3>
-        <p class="hbx-m"><span class="pill ${h[0]}">${h[1]}</span><span>預交日 ${mdw(d.date)}</span>${d.hbFrom?`<span>交辦：${esc(d.hbFrom)}</span>`:''}</p>
-        ${d.note?`<div class="hbx-n">${esc(d.note)}</div>`:''}
-        ${okUrl(d.hbUrl)?`<a class="btn" href="${esc(d.hbUrl)}" target="_blank" rel="noopener">到交接看板開啟 ↗</a>`:''}
-        <p class="hint">標題、內容、預交日和完成狀態以交接看板為準。要改請到看板改，這裡約 15 分鐘內自動更新。</p></div>
+    body=`<div class="full hbx" id="hbx">${hbBox(d)}</div>
       <p class="full hbx-own">我的安排（只存在整合中心，不會傳回看板）</p>
       <label>類型<select name="type" id="f-type">${optList(Object.entries(ETYPE).map(([k,v])=>[k,v[0]]),d.type)}</select></label>
       <label>關聯專案<select name="projectId" id="f-proj">${projOptions(d.projectId)}</select></label>
@@ -1055,7 +1096,7 @@ function openForm(kind,id,o){
   const coll=COLL[kind];if(!coll)return;
   if(id&&!S[coll][id]){toast('這筆資料已被刪除');return;}
   if(!id&&!S.canWrite)return;
-  M={kind,id:id||null,opener:document.activeElement};
+  M={kind,id:id||null,opener:document.activeElement};HB.later=false;
   const d=id?Object.assign({},S[coll][id]):defaults(kind,o||{});
   $('#sheet').innerHTML=formHTML(kind,d,!!id)+(kind==='task'&&id?taskReqSection(id):'');
   if(kind==='task'&&id)loadImgs();
@@ -1727,6 +1768,12 @@ document.addEventListener('click',e=>{
       if(!k&&(!HB.info||!HB.info.hasKey)){toast('請貼上交接看板的金鑰');break;}
       hbCall('hbSave',{url:u,boardKey:k},'save',h=>h.partner?`已連動「${h.name}」，行事曆已更新`:'已連接，請選擇你是哪一位');break;}
     case 'hb-sync':hbCall('hbSync',{},'sync',h=>{const x=h.st||{};return x.error?'更新失敗：'+x.error:x.changedAt===x.at&&x.at?`已更新：新增 ${x.added}、更新 ${x.changed}、移除 ${x.removed}`:'已是最新，看板沒有變動';});break;
+    case 'hb-done':hbTask({done:d.to==='1'},d.to==='1'?'已完成，交接看板也改好了':'已改回未完成，交接看板也改好了');break;
+    case 'hb-later':HB.later=!HB.later;hbBoxDraw();{const b=document.querySelector('#hbx [data-act=hb-later]');if(b)b.focus();}break;
+    case 'hb-due':{const k=d.day||(document.getElementById('hb-day')||{}).value||'',ev=M&&S.events[M.id];
+      if(!pd(k)||k<TODAY()){toast('請選今天或之後的日期');break;}
+      if(ev&&k===ev.date){toast('預交日本來就是這天');break;}
+      hbTask({due:k},`預交日改到 ${mdw(k)}，交接看板也改好了`);break;}
     case 'hb-stop':arm(a,'再按一次停止連動',()=>hbCall('hbStop',{},'stop',()=>'已停止連動'));break;
     case 'line-reload':case 'line-refresh':LN.error='';loadLine();break;
     case 'line-token':{const i=document.getElementById('ln-token'),v=i?i.value.trim():'';if(!v){toast('請先貼上 Channel access token');break;}a.disabled=true;lineCall('lineSave',{lineToken:v},j=>`已連接 LINE 官方帳號「${j.line.bot||'LINE'}」`).then(()=>{a.disabled=false;});break;}

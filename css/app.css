@@ -737,4 +737,10 @@ html.auth-locked .app{display:none}
 .hbx-m{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;color:var(--fg)}
 .hbx-n{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.65;color:var(--fg);max-height:260px;overflow:auto}
 .hbx .btn{justify-self:start;text-decoration:none}
+.hbx-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.hb-lat{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.hb-lat p,.hb-lat label{font-size:13px;color:var(--fg)}
+.hb-lat .hbx-act label{display:block}
+.hb-lat input[type=date]{width:auto;min-width:150px}
+.hb-d{flex-direction:column;gap:0;line-height:1.4} .hb-d span{font-size:12px;font-weight:400}
 .hbx-own{font-size:12.5px;font-weight:700;color:var(--fg);margin-top:2px}
