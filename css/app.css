@@ -156,7 +156,7 @@ main.wrap{padding-block:22px 28px;display:grid;gap:18px}
 .aday h4 span.now{color:var(--accent-ink);background:var(--accent);padding:0 7px;border-radius:4px;font-weight:700}
 .arow{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;align-items:center;border-top:1px solid var(--line);min-height:46px}
 .arow .atime{font-family:var(--f-mono);font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
-.arow .atime .ck{margin-left:2px}
+.arow .atime .ck{width:18px;height:18px}
 .amain{display:grid;gap:1px;text-align:left;border:0;background:transparent;padding:7px 0;min-width:0;border-left:3px solid var(--c);padding-left:10px}
 .amain b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .amain small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -653,7 +653,7 @@ html.auth-locked .app{display:none}
 .gm-more:hover{background:var(--surface-2)}
 /* 行程、任務、專案截止的小卡（月檢視、全天列共用） */
 .gchip{display:flex;align-items:center;gap:5px;width:100%;min-width:0;border:0;text-align:left;font-size:12px;line-height:1.5;padding:1px 6px;border-radius:4px;background:var(--cs);color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.gchip>button{border:0;background:transparent;padding:0;font:inherit;color:inherit;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;cursor:pointer}
+.gchip>button:not(.ck){border:0;background:transparent;padding:0;font:inherit;color:inherit;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;cursor:pointer}
 .gchip:hover{filter:brightness(.97)}
 .gchip.ev-t{background:transparent}
 .gchip.ev-t:hover{background:var(--surface-2);filter:none}
@@ -661,7 +661,7 @@ html.auth-locked .app{display:none}
 .gdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
 .gchip.pend{background:var(--bad-soft);color:var(--bad);font-weight:700}
 .gchip.tk{background:transparent;border:1px dashed var(--c);padding:0 6px 0 3px}
-.gchip.tk.done>button{color:var(--muted);text-decoration:line-through}
+.gchip.tk.done>button:not(.ck){color:var(--muted);text-decoration:line-through}
 .gchip .ck{width:14px;height:14px;border-radius:3px;flex:none;border-width:1.5px}
 /* 日／週檢視 */
 .tg{--gut:64px}
@@ -722,8 +722,20 @@ html.auth-locked .app{display:none}
 .ln-code .btn{justify-self:start}
 .ln-prev pre{margin:8px 0 2px;white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.6;color:var(--fg);max-height:320px;overflow:auto}
 /* 交接看板連動 */
-.gchip.done{opacity:.75} .gchip.done>span{text-decoration:line-through}
-.gchip>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.gchip.done{opacity:.75} .gchip.done>button>span{text-decoration:line-through}
+.gchip.evc{padding:0 0 0 4px} .gchip.evc>button:not(.ck){padding:1px 6px 1px 0} .gchip.evc>button>b,.gchip.evc>button>.gdot{margin-right:4px} .gchip.evc .gdot{display:inline-block} .gchip.evc .hbt{margin-right:4px}
+/* 行程的打勾框：點擊範圍比框大一圈 */
+.eck{position:relative;cursor:pointer;border-color:var(--c)}
+.eck::before{content:"";position:absolute;inset:-5px -4px}
+.eck[aria-pressed="false"]:hover{background:var(--surface)}
+.eck.arm{outline:2px solid var(--cd-gold,#C9A050);outline-offset:1px;background:var(--surface)}
+.eck.arm::after{content:"?";font-size:11px;font-weight:700;line-height:1;color:var(--fg)}
+.eck.wait{opacity:.55;cursor:progress}
+.tg-ev>.ck{float:left;width:14px;height:14px;border-radius:3px;border-width:1.5px;margin:1px 5px 0 0}
+.tg-ev.short>.ck{float:none;align-self:center;margin:0}
+.tg-ev b:focus-visible{outline-offset:-2px}
+.gv-day .gchip .ck,.gv-day .tg-ev:not(.short)>.ck{width:18px;height:18px}
+@media (max-width:760px){.gv-week .eck,.gv-month .eck{display:none}}
 .hbt{display:inline-block;flex:none;font-style:normal;font-size:10.5px;font-weight:700;line-height:1.5;padding:0 4px;border-radius:3px;border:1px solid currentColor;color:var(--c)}
 .tg-ev .hbt{margin-right:4px} .tg-ev.done b{text-decoration:line-through} .tg-ev.done{opacity:.75}
 .gcl-i.hb{--c:var(--accent)}

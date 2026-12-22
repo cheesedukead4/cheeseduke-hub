@@ -86,7 +86,7 @@ const savePref=()=>{try{localStorage.setItem(LS_PREF,JSON.stringify({cat:S.cat})
 const LS_GUIDE='wi_guide_ch';   // 操作指南上次看的章（只記在這台裝置）
 try{S.guideCh=localStorage.getItem(LS_GUIDE)||'';}catch(e){}
 
-let calDrag=null,calClickBlock=0;   // 行事曆拖曳中的行程、拖曳後短暫擋掉點擊
+let calDrag=null,calClickBlock=0,ckDown=false;   // 行事曆拖曳中的行程、拖曳後短暫擋掉點擊
 const P=id=>id?S.projects[id]:null;
 const catP=p=>p&&CAT[p.category]?p.category:'gn';
 const catT=t=>{const p=P(t.projectId);return p?catP(p):'gn';};
@@ -178,11 +178,22 @@ function hbState(e){
   const n=dayDiff(TODAY(),e.date);
   return n<0?['bad',`逾期 ${-n} 天`]:n===0?['warn','今天到期']:n<=3?['warn',`${n} 天後到期`]:['info','進行中'];
 }
-const hbTag=e=>isHb(e)?`<i class="hbt">${e.hbDone?'✓':'交'}</i>`:'';
+// 行程有沒有完成：連動中的交接任務看看板（hbDone），其他行程看自己的 done
+const evDone=e=>isLinked(e)?!!e.hbDone:!!(e.done!=null?e.done:e.hbDone);
+const evOn=(id,e)=>HB.tick[id]!=null?HB.tick[id]:evDone(e);   // 正在寫回看板的先顯示成要改的樣子
+// 行程的打勾框：能修改的人才有；連動中的交接任務只有管理員能勾（會寫回看板）。沒有框的人，完成的顯示 ✓
+function evCk(id,e){
+  const lk=isLinked(e),on=evOn(id,e);
+  if(!S.canWrite||(lk&&!isAdmin()))return '';
+  const arm=lk&&HB.arm===id,tip=arm?'再按一次就完成，看板會通知交辦人':on?'改回未完成':lk?'標記完成，會寫回交接看板':'標記完成';
+  return `<button type="button" class="ck eck${arm?' arm':''}${HB.tick[id]!=null?' wait':''}" data-act="ev-done" data-id="${esc(id)}" aria-pressed="${on}" aria-label="${tip}：${esc(e.title)}" title="${tip}"></button>`;
+}
+const hbTag=(e,ck)=>isHb(e)?`<i class="hbt">${!ck&&evDone(e)?'✓':'交'}</i>`:!ck&&evDone(e)?'<i class="hbt">✓</i>':'';
 function evMeta(e){
   const p=P(e.projectId);const bits=[ETYPE[e.type]?ETYPE[e.type][0]:'其他'];
   if(p)bits.push(esc(p.code));if(e.location)bits.push(esc(e.location));
   if(isHb(e)){bits.unshift('交接看板');const h=hbState(e);if(h)bits.push(h[1]);}
+  if(!isLinked(e)&&evDone(e))bits.push('已完成');
   return bits.join(' · ');
 }
 function taskMeta(t){
@@ -419,7 +430,7 @@ function vOverview(){
   const wkEnd=addDays(t,6);
   const dueWeek=open.filter(x=>x[1].due&&x[1].due>=t&&x[1].due<=wkEnd);
   const evToday=E(S.events).filter(x=>x[1].date===t&&inCat(catE(x[1]))).sort((a,b)=>(a[1].start||'').localeCompare(b[1].start||''));
-  const nowT=nowHM();const nextEv=evToday.find(x=>x[1].start&&x[1].start>=nowT);
+  const nowT=nowHM();const nextEv=evToday.find(x=>x[1].start&&x[1].start>=nowT&&!evDone(x[1]));
   const kpis=`<section class="kpis" aria-label="今日摘要">
     <div class="kpi"><span class="kl">進行中專案</span><b class="kn">${activeP.length}</b><span class="ks">共 ${projects.length} 個專案</span></div>
     <div class="kpi"><span class="kl">未完成任務</span><b class="kn">${open.length}</b><span class="ks">7 天內到期 ${dueWeek.length} 筆</span></div>
@@ -430,7 +441,7 @@ function vOverview(){
   for(let i=0;i<7;i++){
     const k=addDays(t,i);const it=idx[k];if(!it||(!it.ev.length&&!it.ts.length))continue;
     ag+=`<div class="aday"><h4>${mdw(k)} <span class="${i===0?'now':''}">${rel(k)}</span></h4>`+
-      it.ev.map(([id,e])=>`<div class="arow"><span class="atime">${e.start?esc(e.start):'全天'}</span><button type="button" class="amain c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}"><b class="${e.hbDone?'done-t':''}">${esc(e.title)} ${smp(e)}</b><small>${evMeta(e)}</small></button></div>`).join('')+
+      it.ev.map(([id,e])=>`<div class="arow"><span class="atime">${evCk(id,e)}${e.start?esc(e.start):'全天'}</span><button type="button" class="amain c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}"><b class="${evOn(id,e)?'done-t':''}">${esc(e.title)} ${smp(e)}</b><small>${evMeta(e)}</small></button></div>`).join('')+
       it.ts.map(([id,x])=>`<div class="arow"><span class="atime">${ckBtn(id,x)}截止</span><button type="button" class="amain c-${catT(x)}" data-act="edit" data-kind="task" data-id="${esc(id)}"><b class="${x.status==='done'?'done-t':''}">${esc(x.title)} ${smp(x)}</b><small>${taskMeta(x)}</small></button></div>`).join('')+
       `</div>`;
   }
@@ -513,7 +524,7 @@ function calTitle(){
 }
 const projChip=([id,p])=>`<button type="button" class="gchip pend" data-act="open-project" data-id="${esc(id)}" title="${esc(p.code||'')} ${esc(p.name)} 截止">▲ ${esc(p.code||'')} ${esc(p.name)}</button>`;
 const taskChip=([id,t])=>`<span class="gchip tk c-${catT(t)}${t.status==='done'?' done':''}">${ckBtn(id,t)}<button type="button" data-act="edit" data-kind="task" data-id="${esc(id)}" title="任務到期：${esc(t.title)}">${esc(t.title)}</button></span>`;
-const evChip=([id,e])=>e.start?`<button type="button" class="gchip ev-t c-${catE(e)}${e.hbDone?' done':''}" data-act="edit" data-kind="event" data-id="${esc(id)}" title="${esc(e.start)} ${esc(e.title)}"><i class="gdot"></i><b>${esc(e.start)}</b>${hbTag(e)}<span>${esc(e.title)}</span></button>`:`<button type="button" class="gchip c-${catE(e)}${e.hbDone?' done':''}" data-act="edit" data-kind="event" data-id="${esc(id)}" title="${isHb(e)?'交接看板：':''}${esc(e.title)}">${hbTag(e)}<span>${esc(e.title)}</span></button>`;
+const evChip=([id,e])=>{const ck=evCk(id,e);return `<span class="gchip evc${e.start?' ev-t':''} c-${catE(e)}${evOn(id,e)?' done':''}">${ck}<button type="button" data-act="edit" data-kind="event" data-id="${esc(id)}" title="${isHb(e)?'交接看板：':''}${e.start?esc(e.start)+' ':''}${esc(e.title)}">${e.start?`${ck?'':'<i class="gdot"></i>'}<b>${esc(e.start)}</b>`:''}${hbTag(e,ck)}<span>${esc(e.title)}</span></button></span>`;};
 function vMonth(idx){
   const a=pd(S.selDay),y=a.getFullYear(),m=a.getMonth();
   const first=new Date(y,m,1),start=new Date(y,m,1-first.getDay());
@@ -546,7 +557,8 @@ function vTimeGrid(idx,days){
   const cols=days.map(k=>{const it=idx[k]||{ev:[]};
     const blocks=layoutDay(it.ev.filter(x=>toMin(x[1].start)!=null)).map(o=>{
       const top=o.s/60*HOUR_PX,hgt=Math.max(18,(o.en-o.s)/60*HOUR_PX-2);
-      return `<div class="tg-ev c-${catE(o.e)}${hgt<38?' short':''}${o.e.hbDone?' done':''}" data-act="edit" data-kind="event" data-id="${esc(o.id)}" role="button" tabindex="0" style="top:${top}px;height:${hgt}px;left:calc(${o.col} * 100% / ${o.ncol});width:calc(100% / ${o.ncol} - 3px)" title="${esc(o.e.title)}　${esc(o.e.start)}–${fromMin(o.en)}${o.e.location?'　'+esc(o.e.location):''}"><b>${hbTag(o.e)}${esc(o.e.title)}</b><span class="tg-tm">${esc(o.e.start)}–${fromMin(o.en)}${o.e.location?' · '+esc(o.e.location):''}</span>${S.canWrite?'<i class="tg-rs" aria-hidden="true"></i>':''}</div>`;}).join('');
+      const ck=evCk(o.id,o.e);
+      return `<div class="tg-ev c-${catE(o.e)}${hgt<38?' short':''}${evOn(o.id,o.e)?' done':''}" data-act="edit" data-kind="event" data-id="${esc(o.id)}" style="top:${top}px;height:${hgt}px;left:calc(${o.col} * 100% / ${o.ncol});width:calc(100% / ${o.ncol} - 3px)" title="${esc(o.e.title)}　${esc(o.e.start)}–${fromMin(o.en)}${o.e.location?'　'+esc(o.e.location):''}">${ck}<b role="button" tabindex="0" data-act="edit" data-kind="event" data-id="${esc(o.id)}">${hbTag(o.e,ck)}${esc(o.e.title)}</b><span class="tg-tm">${esc(o.e.start)}–${fromMin(o.en)}${o.e.location?' · '+esc(o.e.location):''}</span>${S.canWrite?'<i class="tg-rs" aria-hidden="true"></i>':''}</div>`;}).join('');
     return `<div class="tg-col${k===t?' today':''}" data-act="cal-slot" data-day="${k}">${blocks}${k===t?`<div class="tg-now" style="top:${nowMin/60*HOUR_PX}px"></div>`:''}</div>`;}).join('');
   return `<div class="tg" style="--cols:${days.length};--hour:${HOUR_PX}px">
     <div class="tg-head"><div class="tg-gut"></div>${head}</div>
@@ -587,10 +599,11 @@ function calNav(dir){
   S.miniMonth=S.selDay.slice(0,7);render();
 }
 function calSetView(v){if(!CAL_VIEWS.some(x=>x[0]===v))return;S.calView=v;saveCal();render();}
+document.addEventListener('pointerdown',e=>{ckDown=!!(e.target.closest&&e.target.closest('.ck'));},true);
 // 拖曳：只限滑鼠（手機點一下打開編輯）；放開時才存
 document.addEventListener('pointerdown',e=>{
   if(e.pointerType!=='mouse'||e.button!==0||!S.canWrite||S.view!=='calendar')return;
-  const ev=e.target.closest&&e.target.closest('.tg-ev');if(!ev)return;
+  const ev=e.target.closest&&e.target.closest('.tg-ev');if(!ev||e.target.closest('.ck'))return;   // 按打勾框不是拖曳
   const rec=S.events[ev.dataset.id];if(!rec)return;
   const col=ev.closest('.tg-col'),cols=[...ev.closest('.tg-body').querySelectorAll('.tg-col')];
   const s0=toMin(rec.start);let e0=toMin(rec.end);if(e0==null||e0<=s0)e0=Math.min(1440,s0+60);
@@ -711,7 +724,7 @@ function vUsers(){
     </div>`;
 }
 /* ---------- 交接看板連動（管理員）：後端每 15 分鐘把交接看板上「我」的任務同步到行事曆 ---------- */
-const HB={info:null,loading:false,error:'',at:0,busy:''};
+const HB={info:null,loading:false,error:'',at:0,busy:'',tick:{},arm:''};   // tick：打了勾、正在寫回看板的行程 id→目標狀態；arm：等第二下確認的那一筆
 async function loadHb(){
   if(!isAdmin()||HB.loading)return;
   HB.loading=true;
@@ -806,6 +819,35 @@ async function hbTask(change,done){
   }catch(e){toast(e.message);if(e.code==='read_only')loadHb().then(hbBoxDraw);}
   HB.busy='';render();
   if(M&&M.id===id){hbBoxDraw();const f=document.querySelector('#hbx [data-act]');if(f)f.focus();}
+}
+// 在行事曆直接打勾：交接任務寫回看板（一筆一筆依序送）。完成會通知交辦人、收不回來，所以要按兩下；改回未完成按一下
+let hbChain=Promise.resolve(),hbArmT=0,hbArmAt=0;
+function hbTick(id){
+  const e=S.events[id];if(!isLinked(e)||!isAdmin()||HB.tick[id]!=null)return;
+  if(HB.info&&HB.info.write===false){toast('目前的金鑰只能讀，請到「管理 → 交接看板連動」換成可寫入（write）的金鑰');return;}
+  const to=!e.hbDone;
+  if(to&&HB.arm===id&&Date.now()-hbArmAt<500)return;   // 習慣性連點兩下不算確認
+  clearTimeout(hbArmT);
+  if(to&&HB.arm!==id){
+    HB.arm=id;hbArmAt=Date.now();hbArmT=setTimeout(()=>{HB.arm='';render();},6000);
+    render();toast('再按一次就完成，看板會通知交辦人');return;
+  }
+  HB.arm='';HB.tick[id]=to;render();
+  hbChain=hbChain.then(async()=>{
+    try{
+      const j=await AU.api('hbTask',{taskId:e.srcId,done:to});HB.info=j.hb;
+      await ST.syncNow();
+      toast(j.late?'看板已改好，行事曆會在 15 分鐘內更新':to?'已完成，交接看板也改好了':'已改回未完成，交接看板也改好了');
+    }catch(x){toast(x.message);if(x.code==='read_only')loadHb();}
+    delete HB.tick[id];render();
+  });
+}
+function toggleEv(id){
+  const e=S.events[id];if(!e||!S.canWrite)return;
+  if(isLinked(e)){hbTick(id);return;}
+  const to=!evDone(e),now=new Date().toISOString(),n=Object.assign({},e,{done:to,updatedAt:now});
+  if(to)n.doneAt=now;else delete n.doneAt;
+  put('events',id,n).then(ok=>{if(ok)toast((to?'已完成：':'已改回未完成：')+e.title);});
 }
 // 個人頁網址不寫在公開的程式裡：從之前匯入的行程備註帶出來當預設值
 function hbGuessUrl(){
@@ -995,7 +1037,7 @@ function renderDrawer(){
     </div>
     <div class="d-sec">
       <div class="d-sec-h"><h3>接下來的行程</h3><button type="button" class="btn w-only" data-act="new" data-kind="event" data-project="${esc(id)}">＋ 行程</button></div>
-      ${evs.length?evs.map(([eid,e])=>`<button type="button" class="dpi c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(eid)}"><span class="dpi-t">${mdw(e.date)}</span><span class="dpi-m"><b>${esc(e.title)}</b><small>${e.start?esc(e.start)+' · ':''}${evMeta(e)}</small></span></button>`).join(''):'<p class="muted">沒有排定的行程。</p>'}
+      ${evs.length?evs.map(([eid,e])=>`<button type="button" class="dpi c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(eid)}"><span class="dpi-t">${mdw(e.date)}</span><span class="dpi-m"><b class="${evDone(e)?'done-t':''}">${esc(e.title)}</b><small>${e.start?esc(e.start)+' · ':''}${evMeta(e)}</small></span></button>`).join(''):'<p class="muted">沒有排定的行程。</p>'}
     </div>
     <div class="d-sec">
       <div class="d-sec-h"><h3>${p.vendor?'跟委外工程師討論的事項':'給 Claude 的留言'}</h3>${p.vendor?`<button type="button" class="btn" data-act="vendor-list" data-id="${esc(id)}">工程師討論清單</button>`:''}</div>
@@ -1050,7 +1092,8 @@ function formHTML(kind,d,isEdit){
       <label>結束時間<input type="time" name="end" id="f-end" value="${esc(d.end)}"></label>
       <label class="full">關聯專案<select name="projectId" id="f-proj">${projOptions(d.projectId)}</select></label>
       <label class="full">地點／儲位<input name="location" id="f-loc" maxlength="60" value="${esc(d.location)}" placeholder="例如：A 區收貨月台、機房"></label>
-      <label class="full">備註<textarea name="note" id="f-note" maxlength="1000">${esc(d.note)}</textarea></label>`;
+      <label class="full">備註<textarea name="note" id="f-note" maxlength="1000">${esc(d.note)}</textarea></label>
+      ${isEdit?`<label class="full chk"><input type="checkbox" name="done" id="f-done"${evDone(d)?' checked':''}><span>已完成</span></label>`:''}`;
   }else if(kind==='task'){
     title=isEdit?'編輯任務':'新增任務';
     body=`<label class="full">任務名稱 <span class="req">*</span><input name="title" id="f-title" maxlength="100" value="${esc(d.title)}" placeholder="例如：完成 A 區儲位條碼張貼" required></label>
@@ -1125,6 +1168,7 @@ async function submitForm(form){
     if(data.start&&data.end&&data.end<data.start)err='結束時間不能早於開始時間。';
   }else if(kind==='event'){
     data={title:v('title'),type:ETYPE[v('type')]?v('type'):'other',date:v('date'),start:v('start'),end:v('end'),projectId:v('projectId'),location:v('location'),note:v('note')};
+    if(f.get('done')==='on'){data.done=true;data.doneAt=(prev&&prev.doneAt)||new Date().toISOString();}else if(prev&&evDone(prev))data.done=false;
     if(!data.title)err='請填寫行程名稱。';else if(!pd(data.date))err='請選擇行程日期。';else if(data.start&&data.end&&data.end<data.start)err='結束時間不能早於開始時間。';
   }else if(kind==='task'){
     data={title:v('title'),projectId:v('projectId'),status:TLABEL[v('status')]?v('status'):'todo',priority:PRIO[v('priority')]?v('priority'):'mid',due:v('due'),assignee:v('assignee'),note:v('note'),progress:Math.max(0,Math.min(100,Math.round(+v('progress')||0)))};
@@ -1680,7 +1724,7 @@ function render(){
   document.body.classList.toggle('print-view',S.view==='vendor');
   const lw2=main.querySelector('.lanes-wrap');if(lw2)lw2.scrollLeft=sl;
   const tg2=main.querySelector('.tg-scroll');if(tg2){if(tgTop!=null)tg2.scrollTop=tgTop;else{const h=new Date().getHours();tg2.scrollTop=(calRange().includes(TODAY())?Math.max(7,Math.min(16,h-4)):7)*HOUR_PX;}}
-  if(fk){for(const el of main.querySelectorAll('[data-act]'))if(focusKey(el)===fk){el.focus({preventScroll:true});if(el.id==='g-q'){const n=el.value.length;try{el.setSelectionRange(n,n);}catch(e){}}break;}}
+  if(fk){for(const el of main.querySelectorAll('[data-act]'))if(el.tabIndex>=0&&focusKey(el)===fk){el.focus({preventScroll:true});if(el.id==='g-q'){const n=el.value.length;try{el.setSelectionRange(n,n);}catch(e){}}break;}}
   const top=$('.top');if(top)document.documentElement.style.setProperty('--top-h',top.offsetHeight+'px');
   if(S.view==='guide')loadGuideImgs();
   renderSync();renderFoot();renderAlert();
@@ -1722,6 +1766,7 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTi
 /* ================= events ================= */
 document.addEventListener('click',e=>{
   if(Date.now()<calClickBlock)return;   // 剛拖曳完行程，不要當成點擊
+  if(ckDown&&e.detail&&!e.target.closest('.ck')){ckDown=false;return;}   // 從打勾框按下、滑到別處才放開：不算點擊（不然會跳出新增行程）
   const menu=$('#add-menu');
   if(!menu.hidden&&!e.target.closest('.add'))toggleMenu(false);
   if(e.target.id==='drawer'){S.openProject=null;renderDrawer();return;}
@@ -1738,6 +1783,7 @@ document.addEventListener('click',e=>{
     case 'close-drawer':S.openProject=null;renderDrawer();break;
     case 'close-modal':closeModal();break;
     case 'toggle':toggleTask(d.id);break;
+    case 'ev-done':toggleEv(d.id);break;
     case 'move':setStatus(d.id,d.to);break;
     case 'cal':calNav(+d.dir);break;
     case 'cal-view':calSetView(d.v);break;
@@ -1815,6 +1861,7 @@ $('#sync').addEventListener('click',()=>ST.syncNow());
 $('#importFile').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(f)readImport(f);});
 $('#imgFile').addEventListener('change',e=>{const k=e.target.dataset.key;if(k)addImages(k,e.target.files);});
 $('#guideFile').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(f)readGuideFile(f);});
+window.addEventListener('beforeunload',e=>{if(Object.keys(HB.tick).length)e.preventDefault();});   // 打勾還在寫回看板時先提醒
 window.addEventListener('afterprint',()=>{document.body.classList.remove('print-guide','print-guide-all');const b=$('.gd-print-all');if(b)b.innerHTML='';});
 // 在留言框貼上截圖（Ctrl+V）：有圖片就上傳，純文字照常貼上
 document.addEventListener('paste',e=>{
@@ -1876,9 +1923,10 @@ document.addEventListener('drop',e=>{
 });
 
 /* ================= 啟動 ================= */
+let wasDown=false;   // 上次畫面上有離線或錯誤的提示，恢復後要重畫才會消失
 ST.on(type=>{
   if(type==='change'){pullFromStore();schedule();}
-  else if(type==='status'){renderSync();const l=!!ST.status().loaded;if(l!==S.loaded||ST.status().state==='error'||ST.status().state==='offline')schedule();}
+  else if(type==='status'){renderSync();const s=ST.status(),down=s.state==='error'||s.state==='offline';if(!!s.loaded!==S.loaded||down||(wasDown&&s.state==='synced'))schedule();if(down)wasDown=true;else if(s.state==='synced')wasDown=false;}
   else if(type==='conflict')toast('有同事同時修改了同一筆資料，已自動合併；同一個欄位以你的修改為準。');
 });
 AU.on(()=>{U.list=null;schedule();});
