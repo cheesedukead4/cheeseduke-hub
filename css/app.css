@@ -721,3 +721,20 @@ html.auth-locked .app{display:none}
 .ln-code span{font-size:13px;color:var(--fg)}
 .ln-code .btn{justify-self:start}
 .ln-prev pre{margin:8px 0 2px;white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.6;color:var(--fg);max-height:320px;overflow:auto}
+/* 交接看板連動 */
+.gchip.done{opacity:.75} .gchip.done>span{text-decoration:line-through}
+.gchip>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.hbt{display:inline-block;flex:none;font-style:normal;font-size:10.5px;font-weight:700;line-height:1.5;padding:0 4px;border-radius:3px;border:1px solid currentColor;color:var(--c)}
+.tg-ev .hbt{margin-right:4px} .tg-ev.done b{text-decoration:line-through} .tg-ev.done{opacity:.75}
+.gcl-i.hb{--c:var(--accent)}
+.gcl-hb{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0 0;padding-left:6px;font-size:12px;color:var(--muted)}
+.ln-row .grow{flex:1 1 220px;min-width:0} .ln-row input[type=url]{height:38px;border:1px solid var(--control);border-radius:8px;padding:0 10px;background:var(--surface);color:var(--fg);font:inherit}
+.btn.sm:not(.icon){min-height:28px;padding:0 8px;font-size:12px}
+.hb-steps{margin:0;padding-left:20px;display:grid;gap:4px;font-size:13.5px;line-height:1.6;color:var(--fg)}
+.hb-more{display:grid;gap:10px;margin-top:10px} .hb-more .btn.danger{justify-self:start}
+.hbx{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.hbx h3{font-size:16px;line-height:1.5;color:var(--fg);outline:none;overflow-wrap:anywhere} .hbx h3.done-t{color:var(--muted)}
+.hbx-m{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;color:var(--fg)}
+.hbx-n{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.65;color:var(--fg);max-height:260px;overflow:auto}
+.hbx .btn{justify-self:start;text-decoration:none}
+.hbx-own{font-size:12.5px;font-weight:700;color:var(--fg);margin-top:2px}
