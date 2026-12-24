@@ -441,8 +441,7 @@ function vOverview(){
   for(let i=0;i<7;i++){
     const k=addDays(t,i);const it=idx[k];if(!it||(!it.ev.length&&!it.ts.length))continue;
     ag+=`<div class="aday"><h4>${mdw(k)} <span class="${i===0?'now':''}">${rel(k)}</span></h4>`+
-      it.ev.map(([id,e])=>`<div class="arow"><span class="atime">${evCk(id,e)}${e.start?esc(e.start):'全天'}</span><button type="button" class="amain c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}"><b class="${evOn(id,e)?'done-t':''}">${esc(e.title)} ${smp(e)}</b><small>${evMeta(e)}</small></button></div>`).join('')+
-      it.ts.map(([id,x])=>`<div class="arow"><span class="atime">${ckBtn(id,x)}截止</span><button type="button" class="amain c-${catT(x)}" data-act="edit" data-kind="task" data-id="${esc(id)}"><b class="${x.status==='done'?'done-t':''}">${esc(x.title)} ${smp(x)}</b><small>${taskMeta(x)}</small></button></div>`).join('')+
+      it.ev.map(agEv).join('')+it.ts.map(agTk).join('')+
       `</div>`;
   }
   const agenda=`<section class="panel"><div class="ph"><h3>接下來 7 天</h3><button type="button" class="btn ghost" data-act="nav" data-view="calendar">開啟行事曆 →</button></div>${ag||'<p class="empty">未來 7 天沒有行程或到期任務。</p>'}</section>`;
@@ -488,6 +487,10 @@ function welcomeHTML(){
 /* ================= 行事曆（像 Google 日曆：日／週／月、左側迷你月曆與「我的日曆」） ================= */
 // 週／日檢視：時間格，點空白處新增（帶入那個時間），拖曳行程改日期或時間、拖下緣改結束時間（滑鼠）。
 // 月檢視：點日期數字看那天，點格子空白處新增。檢視和隱藏的日曆只記在這台裝置（wi_cal）。
+// 一列一筆的清單（總覽「接下來 7 天」、行事曆右邊「今天／接下來兩週」共用）
+const agEv=([id,e])=>`<div class="arow"><span class="atime">${evCk(id,e)}${e.start?esc(e.start):'全天'}</span><button type="button" class="amain c-${catE(e)}" data-act="edit" data-kind="event" data-id="${esc(id)}"><b class="${evOn(id,e)?'done-t':''}">${esc(e.title)} ${smp(e)}</b><small>${evMeta(e)}</small></button></div>`;
+const agTk=([id,x])=>`<div class="arow"><span class="atime">${ckBtn(id,x)}截止</span><button type="button" class="amain c-${catT(x)}" data-act="edit" data-kind="task" data-id="${esc(id)}"><b class="${x.status==='done'?'done-t':''}">${esc(x.title)} ${smp(x)}</b><small>${taskMeta(x)}</small></button></div>`;
+const agPj=([id,p])=>`<div class="arow"><span class="atime">截止</span><button type="button" class="amain pend" data-act="open-project" data-id="${esc(id)}"><b>▲ ${esc(p.code||'')} ${esc(p.name)}</b><small>專案截止日</small></button></div>`;
 const LS_CAL='wi_cal';
 const CAL_VIEWS=[['day','日'],['week','週'],['month','月']];
 const HOUR_PX=48;
@@ -495,8 +498,9 @@ const CAL_KINDS=[['wh','倉儲'],['it','IT'],['gn','綜合'],['task','任務到�
 (()=>{let o={};try{o=JSON.parse(localStorage.getItem(LS_CAL)||'{}');}catch(e){}
   S.calView=['day','week','month'].includes(o.view)?o.view:(window.innerWidth<=760?'day':'week');
   S.calHide=new Set(Array.isArray(o.hide)?o.hide.filter(k=>CAL_KINDS.some(x=>x[0]===k)):[]);
+  S.calAg=o.ag!==false;S.agAll=false;   // 右邊清單要不要顯示（記在這台裝置）；兩週清單有沒有展開
   S.miniMonth=S.selDay.slice(0,7);})();
-const saveCal=()=>{try{localStorage.setItem(LS_CAL,JSON.stringify({view:S.calView,hide:[...S.calHide]}));}catch(e){}};
+const saveCal=()=>{try{localStorage.setItem(LS_CAL,JSON.stringify({view:S.calView,hide:[...S.calHide],ag:S.calAg}));}catch(e){}};
 const toMin=s=>{const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?Math.min(1440,(+m[1])*60+(+m[2])):null;};
 const fromMin=n=>pad(Math.floor(n/60))+':'+pad(n%60);
 const hourLabel=h=>h===0?'':h<12?`上午${h}時`:h===12?'下午12時':`下午${h-12}時`;
@@ -578,18 +582,35 @@ function miniMonth(idx){
   return `<div class="mm"><div class="mm-h"><b>${y}年${m}月</b><span><button type="button" class="btn icon sm" data-act="mm-nav" data-dir="-1" aria-label="上個月">‹</button><button type="button" class="btn icon sm" data-act="mm-nav" data-dir="1" aria-label="下個月">›</button></span></div><div class="mm-g">${WD.map(w=>`<span>${w}</span>`).join('')}${h}</div></div>`;
 }
 const calList=()=>`<div class="gcl"><p class="gcl-h">我的日曆</p>${CAL_KINDS.map(([k,l])=>`<label class="gcl-i${k==='task'?' tk':k==='proj'?' pj':k==='hb'?' hb':' c-'+k}"><input type="checkbox" data-act="cal-hide" data-k="${k}"${S.calHide.has(k)?'':' checked'}>${l}${k==='hb'?'<i class="hbt">交</i>':''}</label>`).join('')}${hbSide()}</div>`;
+// 右邊的清單（比照採購工作看板）：今天＋接下來兩週；跟著「我的日曆」和分類篩選
+const AG_DAYS=14,AG_MAX=12;
+function calAgenda(idx){
+  const t=TODAY(),none={ev:[],ts:[],ps:[]},size=it=>it.ev.length+it.ts.length+it.ps.length;
+  const rows=it=>[...it.ps.map(agPj),...it.ev.map(agEv),...it.ts.map(agTk)];
+  const now=idx[t]||none,days=[];let total=0,left=S.agAll?Infinity:AG_MAX;
+  for(let i=1;i<=AG_DAYS;i++){
+    const k=addDays(t,i),it=idx[k];if(!it||!size(it))continue;
+    const all=rows(it),show=all.slice(0,left);total+=all.length;left-=show.length;
+    if(show.length)days.push(`<div class="aday"><h4>${mdw(k)} <span>${rel(k)}</span></h4>${show.join('')}</div>`);
+  }
+  const more=total-AG_MAX;
+  return `<aside class="gagd" aria-label="今天和接下來兩週">
+    <section class="panel"><div class="ph"><h3>今天 <span class="muted">${mdw(t)}</span></h3><button type="button" class="btn sm w-only" data-act="new" data-kind="event" data-date="${t}" aria-label="新增今天的行程">＋ 新增</button></div>${size(now)?`<div class="aday">${rows(now).join('')}</div>`:'<p class="empty">今天沒有行程或到期任務。</p>'}</section>
+    <section class="panel"><div class="ph"><h3>接下來兩週</h3><span class="muted">${total?`${total} 項`:`到 ${mdw(addDays(t,AG_DAYS))}`}</span></div>${days.join('')||'<p class="empty">接下來兩週沒有行程或到期任務。</p>'}${more>0?`<button type="button" class="btn ghost ag-more" data-act="ag-more" aria-expanded="${S.agAll}">${S.agAll?'收起':`再看 ${more} 項`}</button>`:''}</section>
+  </aside>`;
+}
 function vCalendar(){
   const idx=calIdx();
   const seg=`<div class="seg" role="group" aria-label="檢視">${CAL_VIEWS.map(([v,l])=>`<button type="button" data-act="cal-view" data-v="${v}" aria-pressed="${S.calView===v}" title="${l}（快速鍵 ${({day:'D',week:'W',month:'M'})[v]}）">${l}</button>`).join('')}</div>`;
-  const bar=`<div class="calbar"><div class="calnav"><button type="button" class="btn" data-act="cal" data-dir="0" title="今天（快速鍵 T）">今天</button><button type="button" class="btn icon" data-act="cal" data-dir="-1" aria-label="往前" title="往前（快速鍵 K）">‹</button><button type="button" class="btn icon" data-act="cal" data-dir="1" aria-label="往後" title="往後（快速鍵 J）">›</button><h2>${calTitle()}</h2></div><div class="calr"><button type="button" class="btn primary gnew-sm w-only" data-act="new" data-kind="event" data-date="${S.selDay}">＋ 建立</button>${seg}</div></div>`;
+  const bar=`<div class="calbar"><div class="calnav"><button type="button" class="btn" data-act="cal" data-dir="0" title="今天（快速鍵 T）">今天</button><button type="button" class="btn icon" data-act="cal" data-dir="-1" aria-label="往前" title="往前（快速鍵 K）">‹</button><button type="button" class="btn icon" data-act="cal" data-dir="1" aria-label="往後" title="往後（快速鍵 J）">›</button><h2>${calTitle()}</h2></div><div class="calr"><button type="button" class="btn primary gnew-sm w-only" data-act="new" data-kind="event" data-date="${S.selDay}">＋ 建立</button>${seg}<button type="button" class="btn ag-tog" data-act="ag-tog" aria-pressed="${S.calAg}" title="顯示或收起右邊的「今天」和「接下來兩週」">清單</button></div></div>`;
   const main=S.calView==='month'?vMonth(idx):vTimeGrid(idx,calRange());
   return `<section class="vhead"><div><p class="eyebrow">行事曆</p><h1>進出貨・盤點・會議・維運</h1></div></section>
     ${statusBanner()}${hbBanner()}${bar}
-    <div class="gcal"><aside class="gside panel" aria-label="日曆">
+    <div class="gcal${S.calAg?' has-ag':''}"><aside class="gside panel" aria-label="日曆">
       <button type="button" class="btn primary gnew w-only" data-act="new" data-kind="event" data-date="${S.selDay}">＋ 建立行程</button>
       ${miniMonth(idx)}${calList()}
       <p class="muted gkeys">快速鍵：D 日、W 週、M 月、T 今天、J／K 往後／往前${S.canWrite?'。週、日檢視可以拖曳行程改時間。':''}</p>
-    </aside><div class="panel gmain gv-${S.calView}">${main}</div></div>`;
+    </aside><div class="panel gmain gv-${S.calView}">${main}</div>${S.calAg?calAgenda(idx):''}</div>`;
 }
 function calNav(dir){
   if(dir===0)S.selDay=TODAY();
@@ -1707,11 +1728,12 @@ function toggleMenu(force){
 /* ================= render ================= */
 let raf=0;
 function schedule(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;render();});setTimeout(()=>{if(raf){cancelAnimationFrame(raf);raf=0;render();}},250);}
-function focusKey(el){if(!el||!el.dataset||!el.dataset.act)return null;const d=el.dataset;return [d.act,d.id||'',d.to||'',d.day||'',d.dir||'',d.view||'',d.status||''].join('|');}
+function focusKey(el){if(!el||!el.dataset||!el.dataset.act)return null;const d=el.dataset;return [d.act,d.id||'',d.to||'',d.day||'',d.dir||'',d.view||'',d.status||'',el.closest('.gagd')?'ag':''].join('|');}
 function render(){
   if(calDrag&&calDrag.moved)return;   // 拖曳行程中先不重畫，放開後會重畫
   document.body.classList.toggle('readonly',!S.canWrite);
   document.body.classList.toggle('is-admin',isAdmin());
+  document.body.classList.toggle('cal-wide',S.view==='calendar'&&S.calAg);
   if(S.view==='users'&&AU&&AU.user()&&!isAdmin())S.view='portal';
   document.querySelectorAll('.tabs [data-act=nav]').forEach(b=>{if(b.dataset.view===S.view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   document.querySelectorAll('[data-act=cat]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cat===S.cat)));
@@ -1787,6 +1809,8 @@ document.addEventListener('click',e=>{
     case 'move':setStatus(d.id,d.to);break;
     case 'cal':calNav(+d.dir);break;
     case 'cal-view':calSetView(d.v);break;
+    case 'ag-tog':S.calAg=!S.calAg;saveCal();render();break;
+    case 'ag-more':S.agAll=!S.agAll;render();break;
     case 'cal-day':S.selDay=d.day;S.miniMonth=d.day.slice(0,7);S.calView='day';saveCal();render();break;
     case 'cal-pick':S.selDay=d.day;S.miniMonth=d.day.slice(0,7);render();break;
     case 'mm-nav':{const [y,m]=S.miniMonth.split('-').map(Number);S.miniMonth=ds(new Date(y,m-1+(+d.dir),1)).slice(0,7);render();break;}

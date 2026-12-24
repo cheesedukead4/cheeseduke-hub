@@ -697,9 +697,23 @@ html.auth-locked .app{display:none}
 .tg-rs{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}
 .tg-now{position:absolute;left:0;right:0;height:2px;background:var(--accent);z-index:4;pointer-events:none}
 .tg-now::before{content:"";position:absolute;left:-6px;top:-5px;width:12px;height:12px;border-radius:50%;background:var(--accent)}
+/* 右邊的清單：今天、接下來兩週。螢幕不夠寬時排在行事曆下面 */
+.gagd{display:grid;gap:16px;align-content:start;min-width:0}
+.gagd .ph{padding:12px 14px 8px} .gagd .ph h3 .muted{font-family:var(--f-body,inherit);font-size:13px;font-weight:500}
+.gagd .aday{padding:0 14px 8px} .gagd .empty{padding:10px 14px 16px;text-align:left;font-size:13px}
+.gagd .amain b{white-space:normal;overflow-wrap:anywhere}
+.gagd .amain small{white-space:normal}
+.amain.pend{--c:var(--bad)} .amain.pend b{color:var(--bad);font-weight:700}
+.ag-more{margin:0 14px 12px}
+.ag-tog[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+@media (min-width:1181px){.gcal.has-ag{grid-template-columns:236px minmax(0,1fr) 272px} body.cal-wide main.wrap{max-width:1640px} .has-ag .gmain{position:sticky;top:calc(var(--top-h,110px) + 12px)}}
+@media (min-width:1500px){.gcal.has-ag{grid-template-columns:236px minmax(0,1fr) 310px}}
+@media (max-width:1180px){.gagd{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+@media (max-width:1180px) and (min-width:901px){.gcal.has-ag .gside{grid-row:1/span 2} .gagd{grid-column:2}}
 @media (max-width:900px){.gcal{grid-template-columns:minmax(0,1fr)}.gside{display:none}.gnew-sm{display:inline-flex}}
+@media (max-width:760px){.gagd{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){.tg{--gut:44px}.tg-h span{font-size:10px;right:3px}.tg-dn{font-size:17px;min-width:32px;height:32px;line-height:32px}.gv-week .tg-tm{display:none}.gv-week .tg-ev{padding:2px 3px;font-size:10.5px;border-left-width:3px}.gv-week .tg-allrow .gchip{font-size:10px;padding:0 2px}.gm{grid-template-rows:auto repeat(var(--rows),minmax(70px,auto))}.gm-items .gchip{font-size:10px;padding:0 3px}.gm-items .gchip b,.gm-items .gdot{display:none}.calbar .calnav h2{font-size:17px}}
-@media print{.gside,.calr{display:none!important}.tg-scroll{max-height:none;overflow:visible}}
+@media print{.gside,.calr,.gagd{display:none!important}.gcal.has-ag{grid-template-columns:minmax(0,1fr)}.tg-scroll{max-height:none;overflow:visible}}
 
 /* ---------- LINE 到期提醒（管理頁） ---------- */
 .sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
