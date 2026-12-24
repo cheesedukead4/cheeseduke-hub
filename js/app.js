@@ -595,7 +595,7 @@ function calAgenda(idx){
   }
   const more=total-AG_MAX;
   return `<aside class="gagd" aria-label="今天和接下來兩週">
-    <section class="panel"><div class="ph"><h3>今天 <span class="muted">${mdw(t)}</span></h3><button type="button" class="btn sm w-only" data-act="new" data-kind="event" data-date="${t}" aria-label="新增今天的行程">＋ 新增</button></div>${size(now)?`<div class="aday">${rows(now).join('')}</div>`:'<p class="empty">今天沒有行程或到期任務。</p>'}</section>
+    <section class="panel"><div class="ph"><h3>今天 <span class="muted">${mdw(t)}</span></h3><span class="ag-btns">${hbMay()?'<button type="button" class="btn sm" data-act="assign" title="交辦看板工作給其他夥伴" aria-label="交辦看板工作給其他夥伴">＋ 交辦</button>':''}<button type="button" class="btn sm w-only" data-act="new" data-kind="event" data-date="${t}" aria-label="新增今天的行程">＋ 新增</button></span></div>${size(now)?`<div class="aday">${rows(now).join('')}</div>`:'<p class="empty">今天沒有行程或到期任務。</p>'}</section>
     <section class="panel"><div class="ph"><h3>接下來兩週</h3><span class="muted">${total?`${total} 項`:`到 ${mdw(addDays(t,AG_DAYS))}`}</span></div>${days.join('')||'<p class="empty">接下來兩週沒有行程或到期任務。</p>'}${more>0?`<button type="button" class="btn ghost ag-more" data-act="ag-more" aria-expanded="${S.agAll}">${S.agAll?'收起':`再看 ${more} 項`}</button>`:''}</section>
   </aside>`;
 }
@@ -745,7 +745,7 @@ function vUsers(){
     </div>`;
 }
 /* ---------- 交接看板連動（管理員）：後端每 15 分鐘把交接看板上「我」的任務同步到行事曆 ---------- */
-const HB={info:null,loading:false,error:'',at:0,busy:'',tick:{},arm:''};   // tick：打了勾、正在寫回看板的行程 id→目標狀態；arm：等第二下確認的那一筆
+const HB={info:null,loading:false,error:'',at:0,busy:'',sending:false,tick:{},arm:''};   // tick：打了勾、正在寫回看板的行程 id→目標狀態；arm：等第二下確認的那一筆
 async function loadHb(){
   if(!isAdmin()||HB.loading)return;
   HB.loading=true;
@@ -870,6 +870,98 @@ function toggleEv(id){
   if(to)n.doneAt=now;else delete n.doneAt;
   put('events',id,n).then(ok=>{if(ok)toast((to?'已完成：':'已改回未完成：')+e.title);});
 }
+/* ---------- 交辦看板工作給其他夥伴（管理員）：直接新增到交接看板，每位各一筆，不存在整合中心 ---------- */
+const hbMay=()=>isAdmin()&&(!HB.info||!!(HB.info.hasKey&&HB.info.room!=null));   // 還沒讀到設定時先顯示，打開視窗再確認
+const urlLen=s=>{try{return encodeURIComponent(s).length;}catch(e){return s.length*9;}};
+const asSeg=on=>`<div class="seg as-seg" role="group" aria-label="要新增什麼">${[['event','自己的行程'],['assign','交辦給其他人']].map(([k,l])=>`<button type="button" data-act="as-mode" data-to="${k}" aria-pressed="${on===k}">${l}</button>`).join('')}</div>`;
+function openAssign(o){
+  if(!isAdmin())return;
+  o=o||{};
+  const me=M={kind:'assign',id:null,opener:o.opener||document.activeElement,keep:o.keep||null,sending:false};
+  const draw=()=>{if(M!==me)return;$('#sheet').innerHTML=assignHTML(o);assignRoom();setTimeout(()=>{const f=$('#sheet [name=to]')||$('#sheet .m-foot button');if(f&&M===me)f.focus();},0);};
+  $('#modal').hidden=false;lockScroll();
+  if(HB.info){draw();return;}
+  $('#sheet').innerHTML='<h2 id="m-title">交辦看板工作</h2><p class="empty" role="status">正在讀取夥伴名單…</p><div class="m-foot"><span class="sp"></span><button type="button" class="btn" data-act="close-modal">取消</button></div>';
+  (async()=>{while(HB.loading)await new Promise(r=>setTimeout(r,150));if(!HB.info)await loadHb();draw();})();
+}
+function assignHTML(o){
+  const h=HB.info,to=o.to||[],due=o.date&&o.date>=TODAY()?o.date:'';
+  const no=!h?`讀不到交接看板的設定：${HB.error||'請稍後再試'}`:!h.hasKey?'還沒連動交接看板，連動後才能交辦工作給其他人。':h.room==null?'雲端後端還沒更新，更新後才能交辦。':h.write===false?'目前的金鑰只能讀，不能新增看板工作。請換成可寫入（write）的金鑰。':!h.partners.length?'交接看板上還沒有夥伴名單，請到管理頁按「立即更新」。':'';
+  const seg=o.keep?asSeg('assign'):'';
+  if(no)return `<h2 id="m-title">交辦看板工作</h2>${seg}<div class="banner warn"><p>${esc(no)}</p></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn" data-act="close-modal">關閉</button><button type="button" class="btn primary" data-act="as-admin">到管理頁處理</button></div>`;
+  const ps=h.partners.filter(p=>p.slug!==h.partner).concat(h.partners.filter(p=>p.slug===h.partner));   // 自己排最後
+  return `<form id="m-form" novalidate>
+    <h2 id="m-title">交辦看板工作</h2>${seg}
+    <p class="hint as-tip">會直接新增到夥伴交接看板。選好幾位的話，每位各有一筆。</p>
+    <div class="fgrid">
+      <fieldset class="full as-to"><legend>交辦給 <span class="req">*</span></legend><div class="as-picks">${ps.map(p=>`<label class="as-p"><input type="checkbox" name="to" value="${esc(p.slug)}"${to.includes(p.slug)?' checked':''}><span>${esc(p.name)}${p.slug===h.partner?'（我）':''}</span></label>`).join('')}</div></fieldset>
+      <label class="full"><span>要做什麼 <span class="req">*</span></span><input name="title" id="f-title" maxlength="80" value="${esc(o.title)}" placeholder="例如：確認年節禮盒紙箱的到貨數量"></label>
+      <label class="full">說明<textarea name="note" id="f-note" rows="4" placeholder="數量、地點、要找誰、做到什麼程度算完成">${esc(o.note)}</textarea></label>
+      <label>預交日（可以不填）<input type="date" name="date" id="f-date" min="${TODAY()}" value="${esc(due)}"></label>
+      <p class="full hint" id="as-room"></p>
+    </div>
+    <p class="ferr" id="ferr" role="alert"></p>
+    <div class="m-foot"><span class="sp"></span><button type="button" class="btn" data-act="close-modal">取消</button><button type="submit" class="btn primary" id="f-save">交辦</button></div>
+  </form>`;
+}
+const asVal=()=>({title:$('#f-title').value.replace(/\s+/g,' ').trim(),text:$('#f-note').value.trim(),due:$('#f-date').value});
+const asPicks=()=>[...document.querySelectorAll('#m-form [name=to]:checked')].map(i=>i.value);
+const asLeft=()=>{const v=asVal();return HB.info.room-urlLen(v.title+(v.text?'\n'+v.text:''));};
+function assignRoom(){
+  const b=$('#as-room');if(!b||!M||M.kind!=='assign')return;
+  const n=Math.floor(asLeft()/9),k=asPicks().length;
+  b.textContent=n<0?`太長了，請縮短約 ${-n} 個中文字，細節可以到交接看板補。`:`看板上會註明是你從整合中心交辦的。還可以寫約 ${n} 個中文字。`;b.classList.toggle('over',n<0);
+  if(!M.sending)$('#f-save').textContent=k>1?`交辦給 ${k} 位`:'交辦';
+}
+// 一位一位送；沒成功的留在視窗，再按一次只送還沒成功的（後端會擋重複）
+async function submitAssign(form){
+  const me=M;if(me.sending)return;
+  const err=$('#ferr'),btn=$('#f-save'),to=asPicks(),v=asVal(),fail=(m,el)=>{err.textContent=m;if(el)el.focus();};
+  err.textContent='';
+  if(!to.length)return fail('請選要交辦給誰。',$('#m-form [name=to]'));
+  if(!v.title)return fail('請寫要做什麼。',$('#f-title'));
+  if(!$('#f-date').validity.valid&&!v.due)return fail('預交日沒有填完整。',$('#f-date'));
+  if(v.due&&v.due<TODAY())return fail('預交日只能選今天或之後。',$('#f-date'));
+  if(asLeft()<0)return fail('內容太長，請縮短一點，細節可以到交接看板補。',$('#f-note'));
+  me.sending=HB.sending=true;
+  const ctl=[...form.querySelectorAll('input,textarea,[type=submit],[data-act=as-mode]')];ctl.forEach(x=>{x.disabled=true;});
+  const names={};HB.info.partners.forEach(p=>{names[p.slug]=p.name;});
+  const ok=[],dup=[],bad=[];let own=null;
+  for(let i=0;i<to.length;i++){
+    if(M!==me)break;   // 關掉視窗：後面的不送
+    btn.textContent=to.length>1?`交辦中 ${i+1}／${to.length}`:'交辦中…';
+    try{
+      const j=await AU.api('hbNew',{to:to[i],title:v.title,text:v.text,due:v.due});
+      if(!j.to)throw Object.assign(new Error('雲端沒有確認結果，請到交接看板看有沒有這筆'),{code:'unsure'});
+      if(j.hb)HB.info=j.hb;
+      (j.dup?dup:ok).push(to[i]);if(j.mine)own=j;
+    }catch(x){
+      bad.push([to[i],x.code?x.message:navigator.onLine===false?'目前離線':'連不到雲端，不確定有沒有送出。再按一次也不會重複新增']);
+      if(x.code==='read_only'){loadHb();break;}   // 金鑰不能寫：其他人也不會成功
+    }
+  }
+  me.sending=HB.sending=false;
+  if(own&&ST.syncNow)await ST.syncNow();
+  render();
+  const nm=a=>a.map(s=>names[s]).join('、'),rest=to.filter(s=>!ok.includes(s)&&!dup.includes(s));
+  const did=[ok.length?`已交辦給${nm(ok)}`:'',dup.length?`${nm(dup)}已經有一樣的工作，沒有重複新增`:''].filter(Boolean).join('；');
+  const mine=own?(v.due?(own.late?'。行事曆會在 15 分鐘內更新':''):'。自己的那筆沒有預交日，不會出現在行事曆'):'';
+  if(!rest.length){if(M===me)closeModal();toast(did+mine,5000);return;}
+  if(M!==me){toast(`${did?did+'。':''}沒有交辦成功：${nm(rest)}`,6000);return;}
+  ctl.forEach(x=>{x.disabled=false;});
+  form.querySelectorAll('[name=to]').forEach(i=>{i.checked=rest.includes(i.value);});
+  assignRoom();
+  const why=[...new Set(bad.map(b=>b[1]))];
+  fail(`${did?did+'。':''}沒有成功：${why.length>1?bad.map(([s,m])=>`${names[s]}（${m}）`).join('、'):`${nm(rest)}（${why[0]}）`}。${did?'再按一次只會送還沒成功的。':''}`,btn);
+}
+// 新增行程 ⇄ 交辦給其他人：名稱、日期、備註帶過去，行程的其他欄位先記著
+function assignMode(to){
+  if(!M||M.sending||(to==='assign')===(M.kind==='assign'))return;
+  const f=$('#m-form'),cur=f?Object.fromEntries(new FormData(f)):{},op=M.opener;
+  if(to==='assign'){openAssign({opener:op,keep:cur,title:cur.title,note:cur.note,date:cur.date,to:M.to||[]});return;}
+  const keep=Object.assign({},M.keep,f?{title:cur.title,note:cur.note}:null,cur.date?{date:cur.date}:null),picks=asPicks();
+  openForm('event',null,{keep});M.opener=op;M.to=picks;
+}
 // 個人頁網址不寫在公開的程式裡：從之前匯入的行程備註帶出來當預設值
 function hbGuessUrl(){
   for(const [,e] of E(S.events)){const m=isHb(e)&&/看板：(https:\/\/script\.google\.com\/\S+)/.exec(e.note||'');if(m)return m[1];}
@@ -964,7 +1056,7 @@ function openUserForm(u,isEdit){
   $('#sheet').innerHTML=`<form id="m-form" novalidate>
     <h2 id="m-title">${isEdit?'編輯人員':'新增人員'}</h2>
     <div class="fgrid">
-      <label class="full">Gmail <span class="req">*</span><input type="email" name="email" id="f-title" value="${esc(u.email)}" ${isEdit?'readonly':''} placeholder="name@gmail.com" autocomplete="off"></label>
+      <label class="full"><span>Gmail <span class="req">*</span></span><input type="email" name="email" id="f-title" value="${esc(u.email)}" ${isEdit?'readonly':''} placeholder="name@gmail.com" autocomplete="off"></label>
       <label class="full">姓名（顯示在更新紀錄）<input name="name" id="u-name" value="${esc(u.name)}" placeholder="例如：王小明" maxlength="30"></label>
       <div class="full">${permChecks(u.pages)}<p class="muted" style="font-size:12px;margin-top:6px">都不勾＝只能查看</p></div>
     </div>
@@ -1106,9 +1198,9 @@ function formHTML(kind,d,isEdit){
       <label class="full">我的備註<textarea name="memo" id="f-memo" maxlength="1000">${esc(d.memo)}</textarea></label>`;
   }else if(kind==='event'){
     title=isEdit?'編輯行程':'新增行程';
-    body=`<label class="full">行程名稱 <span class="req">*</span><input name="title" id="f-title" maxlength="80" value="${esc(d.title)}" placeholder="例如：供應商 A 進貨驗收" required></label>
+    body=`<label class="full"><span>行程名稱 <span class="req">*</span></span><input name="title" id="f-title" maxlength="80" value="${esc(d.title)}" placeholder="例如：供應商 A 進貨驗收" required></label>
       <label>類型<select name="type" id="f-type">${optList(Object.entries(ETYPE).map(([k,v])=>[k,v[0]]),d.type)}</select></label>
-      <label>日期 <span class="req">*</span><input type="date" name="date" id="f-date" value="${esc(d.date)}" required></label>
+      <label><span>日期 <span class="req">*</span></span><input type="date" name="date" id="f-date" value="${esc(d.date)}" required></label>
       <label>開始時間<input type="time" name="start" id="f-start" value="${esc(d.start)}"></label>
       <label>結束時間<input type="time" name="end" id="f-end" value="${esc(d.end)}"></label>
       <label class="full">關聯專案<select name="projectId" id="f-proj">${projOptions(d.projectId)}</select></label>
@@ -1117,7 +1209,7 @@ function formHTML(kind,d,isEdit){
       ${isEdit?`<label class="full chk"><input type="checkbox" name="done" id="f-done"${evDone(d)?' checked':''}><span>已完成</span></label>`:''}`;
   }else if(kind==='task'){
     title=isEdit?'編輯任務':'新增任務';
-    body=`<label class="full">任務名稱 <span class="req">*</span><input name="title" id="f-title" maxlength="100" value="${esc(d.title)}" placeholder="例如：完成 A 區儲位條碼張貼" required></label>
+    body=`<label class="full"><span>任務名稱 <span class="req">*</span></span><input name="title" id="f-title" maxlength="100" value="${esc(d.title)}" placeholder="例如：完成 A 區儲位條碼張貼" required></label>
       <label class="full">所屬專案<select name="projectId" id="f-proj">${projOptions(d.projectId)}</select></label>
       <label>狀態<select name="status" id="f-status">${optList(TSTATUS,d.status||'todo')}</select></label>
       <label>優先級<select name="priority" id="f-prio">${optList([['high','高'],['mid','中'],['low','低']],d.priority||'mid')}</select></label>
@@ -1127,13 +1219,13 @@ function formHTML(kind,d,isEdit){
       <label class="full">備註<textarea name="note" id="f-note" maxlength="1000">${esc(d.note)}</textarea></label>`;
   }else if(kind==='link'){
     title=isEdit?'編輯連結':'新增連結';
-    body=`<label class="full">名稱 <span class="req">*</span><input name="title" id="f-title" maxlength="60" value="${esc(d.title)}" placeholder="例如：夥伴交接看板" required></label>
-      <label class="full">網址 <span class="req">*</span><input type="url" name="url" id="f-url" maxlength="600" value="${esc(d.url)}" placeholder="https://…" required style="font-family:var(--f-mono)"></label>
+    body=`<label class="full"><span>名稱 <span class="req">*</span></span><input name="title" id="f-title" maxlength="60" value="${esc(d.title)}" placeholder="例如：夥伴交接看板" required></label>
+      <label class="full"><span>網址 <span class="req">*</span></span><input type="url" name="url" id="f-url" maxlength="600" value="${esc(d.url)}" placeholder="https://…" required style="font-family:var(--f-mono)"></label>
       <label>類別<select name="category" id="f-lcat">${optList([['wh','倉儲'],['it','IT'],['gn','綜合']],d.category||'gn')}</select></label>
       <label class="full">說明<textarea name="note" id="f-note" maxlength="300" placeholder="這個系統是做什麼用的">${esc(d.note)}</textarea></label>`;
   }else{
     title=isEdit?'編輯專案':'新增專案';
-    body=`<label class="full">專案名稱 <span class="req">*</span><input name="name" id="f-title" maxlength="60" value="${esc(d.name)}" placeholder="例如：2026 年終盤點" required></label>
+    body=`<label class="full"><span>專案名稱 <span class="req">*</span></span><input name="name" id="f-title" maxlength="60" value="${esc(d.name)}" placeholder="例如：2026 年終盤點" required></label>
       <label>類別<select name="category" id="f-cat">${optList([['wh','倉儲'],['it','IT'],['gn','綜合']],d.category||'wh')}</select></label>
       <label>專案代碼<input name="code" id="f-code" maxlength="16" value="${esc(d.code)}" data-auto="${isEdit?'0':'1'}" style="font-family:var(--f-mono)"></label>
       <label>狀態<select name="status" id="f-status">${optList([['plan','規劃中'],['active','進行中'],['hold','暫停'],['done','已完成']],d.status||'active')}</select></label>
@@ -1150,7 +1242,7 @@ function formHTML(kind,d,isEdit){
   const del=isEdit&&!ro&&!(kind==='event'&&isLinked(d))?`<button type="button" class="btn danger" data-act="del">刪除</button>`:'';
   const who=isEdit&&d.updatedBy?`<p class="muted" style="font-size:12px;margin-top:8px">最後更新：${esc(d.updatedBy)}${d.updatedAt?' · '+esc(new Date(d.updatedAt).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}</p>`:'';
   return `<form id="m-form" novalidate>
-    <h2 id="m-title">${title}${smp(d)}</h2>
+    <h2 id="m-title">${title}${smp(d)}</h2>${kind==='event'&&!isEdit&&hbMay()?asSeg('event'):''}
     <fieldset style="border:0;padding:0;margin:0"${ro?' disabled':''}><div class="fgrid">${body}</div></fieldset>
     ${who}<p class="ferr" id="ferr" role="alert"></p>
     <div class="m-foot">${del}<span class="sp"></span><button type="button" class="btn" data-act="close-modal">${ro?'關閉':'取消'}</button>${ro?'':'<button type="submit" class="btn primary" id="f-save">儲存</button>'}</div>
@@ -1161,7 +1253,7 @@ function openForm(kind,id,o){
   if(id&&!S[coll][id]){toast('這筆資料已被刪除');return;}
   if(!id&&!S.canWrite)return;
   M={kind,id:id||null,opener:document.activeElement};HB.later=false;
-  const d=id?Object.assign({},S[coll][id]):defaults(kind,o||{});
+  const d=id?Object.assign({},S[coll][id]):Object.assign(defaults(kind,o||{}),o&&o.keep);
   $('#sheet').innerHTML=formHTML(kind,d,!!id)+(kind==='task'&&id?taskReqSection(id):'');
   if(kind==='task'&&id)loadImgs();
   $('#modal').hidden=false;lockScroll();
@@ -1180,6 +1272,7 @@ async function submitForm(form){
   if(M.kind==='reqrevise')return submitRevise(form);
   if(M.kind==='reqreject')return submitReject();
   if(M.kind==='guide')return doGuideImport();
+  if(M.kind==='assign')return submitAssign(form);
   if(!S.canWrite)return;
   const f=new FormData(form);const v=k=>String(f.get(k)||'').trim();
   const kind=M.kind,coll=COLL[kind],prev=M.id?S[coll][M.id]:null;
@@ -1783,7 +1876,7 @@ function renderFoot(){
   $('#foot').innerHTML=`${me}<span>${n('projects')} 個專案 · ${n('tasks')} 筆任務 · ${n('events')} 個行程</span>`;
 }
 let tt=0;
-function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true;},2800);}
+function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true;},ms||2800);}
 
 /* ================= events ================= */
 document.addEventListener('click',e=>{
@@ -1800,6 +1893,9 @@ document.addEventListener('click',e=>{
     case 'cat':S.cat=d.cat;savePref();render();break;
     case 'add-menu':toggleMenu();break;
     case 'new':toggleMenu(false);openForm(d.kind,null,{date:d.date,project:d.project});break;
+    case 'assign':toggleMenu(false);openAssign();break;
+    case 'as-mode':assignMode(d.to);break;
+    case 'as-admin':closeModal();go('users');break;
     case 'edit':openForm(d.kind,d.id);break;
     case 'open-project':S.openProject=d.id;renderDrawer();setTimeout(()=>{const b=$('#drawer [data-act=close-drawer]');if(b)b.focus();},0);break;
     case 'close-drawer':S.openProject=null;renderDrawer();break;
@@ -1885,7 +1981,7 @@ $('#sync').addEventListener('click',()=>ST.syncNow());
 $('#importFile').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(f)readImport(f);});
 $('#imgFile').addEventListener('change',e=>{const k=e.target.dataset.key;if(k)addImages(k,e.target.files);});
 $('#guideFile').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(f)readGuideFile(f);});
-window.addEventListener('beforeunload',e=>{if(Object.keys(HB.tick).length)e.preventDefault();});   // 打勾還在寫回看板時先提醒
+window.addEventListener('beforeunload',e=>{if(Object.keys(HB.tick).length||HB.sending)e.preventDefault();});   // 打勾或交辦還在寫進看板時先提醒
 window.addEventListener('afterprint',()=>{document.body.classList.remove('print-guide','print-guide-all');const b=$('.gd-print-all');if(b)b.innerHTML='';});
 // 在留言框貼上截圖（Ctrl+V）：有圖片就上傳，純文字照常貼上
 document.addEventListener('paste',e=>{
@@ -1904,6 +2000,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{
   const t=e.target;
+  if(M&&M.kind==='assign')assignRoom();
   if(t.id==='f-code')t.dataset.auto='0';
   if(t.id==='f-prog'){const o=$('#f-prog-out');if(o)o.textContent=t.value+'%';}
   if(t.id==='f-tprog'){const o=$('#f-tprog-out');if(o)o.textContent=t.value+'%';}
@@ -1917,6 +2014,7 @@ document.addEventListener('keydown',e=>{
     if(S.openProject){S.openProject=null;renderDrawer();return;}
     return;
   }
+  if(e.key==='Enter'&&!e.isComposing&&M&&M.kind==='assign'&&e.target.tagName==='INPUT'){e.preventDefault();if(e.target.id==='f-title')$('#f-note').focus();return;}   // 交辦收不回來，按 Enter 不送出
   if(S.view==='calendar'&&$('#modal').hidden&&!S.openProject&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName||'')){
     const k=(e.key||'').toLowerCase(),v={d:'day',w:'week',m:'month'}[k];
     if(v){e.preventDefault();calSetView(v);return;}
